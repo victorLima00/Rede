@@ -129,6 +129,13 @@ input::placeholder, textarea::placeholder { color: #939b95; }
 .commitment-card { margin-top: .7rem; padding: 1.1rem; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
 .inbox-section { margin-top: 1.5rem; }
 .inbox-sync-label { margin: -.35rem 0 .8rem; color: var(--muted); font-size: .72rem; }
+.search-panel { display: grid; gap: .65rem; margin-top: 1rem; }
+.search-fields { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); align-items: end; gap: .7rem; }
+.search-date-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+.search-clear { justify-self: end; }
+.search-panel .field-hint { margin: 0; }
+.search-results { margin-top: 1rem; }
+.search-results .conversation-preview { margin-top: .55rem; }
 .inbox-group { display: grid; gap: .55rem; margin-top: 1rem; }
 .inbox-group h3 { display: flex; align-items: center; gap: .6rem; margin: .15rem 0; color: var(--muted); font-size: .87rem; letter-spacing: 0; }
 .inbox-group .count { width: 25px; height: 25px; font-size: .72rem; }
@@ -232,6 +239,8 @@ input::placeholder, textarea::placeholder { color: #939b95; }
   .account-email { max-width: 115px; font-size: .7rem; }
   .app-content { width: min(100% - 1.25rem, 760px); padding-top: 1.4rem; }
   .welcome-row { align-items: center; }
+  .search-fields { grid-template-columns: minmax(0, 1fr); }
+  .search-clear { justify-self: stretch; }
   .refresh-button { min-width: 0; padding-inline: .75rem; font-size: .8rem; }
   .panel { padding: 1rem; border-radius: 16px; }
   .commitment-card { padding: .9rem; }

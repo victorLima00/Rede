@@ -31,6 +31,11 @@ export interface CommitmentStatusEvent {
   created_at: string
 }
 
+export interface CommitmentSearchResult extends Commitment {
+  latestMessage: CommitmentMessage | null
+  matchedMessage: CommitmentMessage | null
+}
+
 export interface SpaceMember {
   user_id: string
   display_name: string
@@ -67,6 +72,14 @@ export function validateChatMessage(text: string): string | null {
   const length = characterLength(text.trim())
   if (length < 1 || length > 500) return 'A mensagem deve ter entre 1 e 500 caracteres.'
   return null
+}
+
+export function localDateBoundary(value: string, endExclusive = false): string | null {
+  if (!value) return null
+  const date = new Date(`${value}T00:00:00`)
+  if (Number.isNaN(date.getTime())) throw new Error('Informe uma data válida.')
+  if (endExclusive) date.setDate(date.getDate() + 1)
+  return date.toISOString()
 }
 
 export function displayDate(value: string | null): string {

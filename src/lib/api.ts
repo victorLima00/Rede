@@ -1,5 +1,23 @@
 import { supabase } from './supabase'
-import type { Commitment, CommitmentMessage, CommitmentStatusEvent, Space, SpaceMember } from './domain'
+import type {
+  Commitment,
+  CommitmentMessage,
+  CommitmentSearchResult,
+  CommitmentStatusEvent,
+  Space,
+  SpaceMember,
+} from './domain'
+
+interface CommitmentSearchRow extends Commitment {
+  latest_message_id: string | null
+  latest_message_body: string | null
+  latest_message_sender_id: string | null
+  latest_message_created_at: string | null
+  matched_message_id: string | null
+  matched_message_body: string | null
+  matched_message_sender_id: string | null
+  matched_message_created_at: string | null
+}
 
 function client() {
   if (!supabase) throw new Error('Supabase não está configurado.')
@@ -96,6 +114,65 @@ export async function loadCommitmentConversation(commitmentId: string): Promise<
     messages: (messagesResult.data ?? []) as CommitmentMessage[],
     events: (eventsResult.data ?? []) as CommitmentStatusEvent[],
   }
+}
+
+export async function searchCommitments(filters: {
+  query: string | null
+  personId: string | null
+  createdFrom: string | null
+  createdBefore: string | null
+}): Promise<CommitmentSearchResult[]> {
+  const { data, error } = await client().rpc('search_commitments', {
+    p_query: filters.query,
+    p_person_id: filters.personId,
+    p_created_from: filters.createdFrom,
+    p_created_before: filters.createdBefore,
+  })
+  if (error) throw error
+
+  return ((data ?? []) as CommitmentSearchRow[]).map((row) => {
+    const makeMessage = (
+      id: string | null,
+      body: string | null,
+      senderId: string | null,
+      createdAt: string | null,
+    ): CommitmentMessage | null => {
+      if (!id || !body || !senderId || !createdAt) return null
+      return {
+        id,
+        commitment_id: row.id,
+        sender_id: senderId,
+        body,
+        created_at: createdAt,
+      }
+    }
+
+    return {
+      id: row.id,
+      space_id: row.space_id,
+      creator_id: row.creator_id,
+      recipient_id: row.recipient_id,
+      body: row.body,
+      due_at: row.due_at,
+      status: row.status,
+      last_action_by: row.last_action_by,
+      last_action_at: row.last_action_at,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      latestMessage: makeMessage(
+        row.latest_message_id,
+        row.latest_message_body,
+        row.latest_message_sender_id,
+        row.latest_message_created_at,
+      ),
+      matchedMessage: makeMessage(
+        row.matched_message_id,
+        row.matched_message_body,
+        row.matched_message_sender_id,
+        row.matched_message_created_at,
+      ),
+    }
+  })
 }
 
 export async function createSpace(name: string): Promise<void> {

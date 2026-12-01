@@ -47,7 +47,7 @@ npx supabase db reset
 npm run test:db
 ```
 
-Os testes SQL usam pgTAP, identidades descartáveis e rollback. Eles exercitam convites, limite de duas pessoas, isolamento, permissões diretas, transições do combinado e acesso/escrita da conversa. Não os execute contra um projeto com dados reais.
+Os testes SQL usam pgTAP, identidades descartáveis e rollback. Eles exercitam convites, limite de duas pessoas, isolamento, permissões diretas, transições do combinado, acesso/escrita da conversa e a busca por conteúdo, participante e data. Não os execute contra um projeto com dados reais.
 
 Verificações de front-end:
 
@@ -78,6 +78,7 @@ Se Docker/Supabase CLI ou as contas de navegador não estiverem disponíveis, os
 
 - RLS está habilitada em todas as tabelas. `anon` não lê os dados; o cliente autenticado só lê seu espaço, seus dois membros e os combinados desse espaço.
 - Mensagens e eventos de estado só podem ser lidos por membros do espaço. Mensagens são imutáveis e enviadas por RPC; o banco impede novas mensagens após cancelamento ou conclusão.
+- A busca consulta o texto do combinado e de todas as mensagens, filtra pelos membros do espaço e pela data local de criação. Retorna até 1.000 resultados mais recentes; use mais de um filtro se precisar restringir a busca.
 - Inserção/alteração de membro, convite e estado do combinado é feita por RPC transacional; não há escrita direta dessas tabelas pela API.
 - A criação/aceitação de convite bloqueia a linha do espaço e valida capacidade dentro da transação. Só um hash SHA-256 do token aleatório de 256 bits fica no banco; o token é transportado no fragmento `#convite=...`, não na requisição inicial ao servidor. O convite dura 48 horas e só pode ser aceito uma vez.
 - As mudanças de estado bloqueiam a linha do combinado; servidor valida ator, estado anterior e transição, e grava ator/horário no histórico da conversa. Não confie nos botões da interface como autorização.
@@ -151,6 +152,7 @@ As chaves estrangeiras removem os registros dependentes. Isso é irreversível. 
 - Atualizações em tempo real só enquanto o app estiver aberto e conectado; não há push.
 - Consulta automática a cada 30 segundos apenas enquanto a tela estiver visível; Atualizar busca o estado confirmado pelo servidor.
 - O histórico apresenta até os 100 combinados mais recentes.
+- A busca pode retornar até 1.000 combinados por consulta.
 - O dono do projeto precisa gerenciar solicitações de exclusão; não existe autoexclusão no app.
 - Endereço de suporte é opcional e não vem preenchido.
 - A migração/testes SQL precisam ser aplicados/rodados no projeto local ou remoto correspondente antes de usar a aplicação; o front-end não os cria automaticamente.

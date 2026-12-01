@@ -10,8 +10,20 @@ import {
   loadDashboard,
   manageCommitment,
   respondToCommitment,
+  searchCommitments,
 } from './lib/api'
-import { characterLength, displayDate, displayTimestamp, statusLabels, validateCommitment, type Commitment, type CommitmentMessage, type Space } from './lib/domain'
+import {
+  characterLength,
+  displayDate,
+  displayTimestamp,
+  localDateBoundary,
+  statusLabels,
+  validateCommitment,
+  type Commitment,
+  type CommitmentMessage,
+  type CommitmentSearchResult,
+  type Space,
+} from './lib/domain'
 import { friendlyError, supabase, supabaseConfigured } from './lib/supabase'
 
 type AuthMode = 'login' | 'signup' | 'reset'
@@ -29,6 +41,13 @@ function App() {
   const [space, setSpace] = useState<Space | null>(null)
   const [commitments, setCommitments] = useState<Commitment[]>([])
   const [latestMessages, setLatestMessages] = useState<CommitmentMessage[]>([])
+  const [searchText, setSearchText] = useState('')
+  const [participantSearch, setParticipantSearch] = useState('')
+  const [createdFrom, setCreatedFrom] = useState('')
+  const [createdTo, setCreatedTo] = useState('')
+  const [searchResults, setSearchResults] = useState<CommitmentSearchResult[] | null>(null)
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchError, setSearchError] = useState('')
   const [loadingData, setLoadingData] = useState(false)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const [error, setError] = useState('')
@@ -45,6 +64,7 @@ function App() {
   const [dashboardRealtimeConnected, setDashboardRealtimeConnected] = useState(false)
   const [conversationRefreshKey, setConversationRefreshKey] = useState(0)
   const refreshInFlight = useRef(false)
+  const searchRequestRef = useRef(0)
   const userId = session?.user.id
   const {
     needRefresh: [needRefresh],
@@ -70,6 +90,11 @@ function App() {
         setSpace(null)
         setCommitments([])
         setLatestMessages([])
+        setSearchText('')
+        setParticipantSearch('')
+        setCreatedFrom('')
+        setCreatedTo('')
+        setSearchResults(null)
         setLastUpdated(null)
         setOpenCommitmentId(null)
       }
@@ -158,6 +183,67 @@ function App() {
     () => new Map((space?.members ?? []).map((member) => [member.user_id, member.display_name])),
     [space?.members],
   )
+  const participantOptions = useMemo(() => {
+    const participantIds = new Set(commitments.flatMap((item) => [item.creator_id, item.recipient_id]))
+    return (space?.members ?? []).filter((member) => participantIds.has(member.user_id))
+  }, [commitments, space?.members])
+  const selectedPersonId = participantOptions.find(
+    (member) => member.display_name.toLocaleLowerCase('pt-BR') === participantSearch.trim().toLocaleLowerCase('pt-BR'),
+  )?.user_id ?? null
+  const trimmedSearchText = searchText.trim()
+  const hasSearchFilters = Boolean(trimmedSearchText || selectedPersonId || createdFrom || createdTo)
+  const createdDateRangeError = createdFrom && createdTo && createdFrom > createdTo
+    ? 'A data inicial precisa ser anterior ou igual à data final.'
+    : ''
+
+  useEffect(() => {
+    if (!space?.id || !hasSearchFilters) {
+      setSearchResults(null)
+      setSearchLoading(false)
+      setSearchError('')
+      return
+    }
+    if (createdDateRangeError) {
+      setSearchResults([])
+      setSearchLoading(false)
+      setSearchError(createdDateRangeError)
+      return
+    }
+
+    const requestId = ++searchRequestRef.current
+    setSearchResults(null)
+    setSearchLoading(true)
+    setSearchError('')
+    const timer = window.setTimeout(async () => {
+      try {
+        const results = await searchCommitments({
+          query: trimmedSearchText || null,
+          personId: selectedPersonId,
+          createdFrom: localDateBoundary(createdFrom),
+          createdBefore: localDateBoundary(createdTo, true),
+        })
+        if (searchRequestRef.current === requestId) setSearchResults(results)
+      } catch (caught) {
+        if (searchRequestRef.current === requestId) setSearchError(friendlyError(caught))
+      } finally {
+        if (searchRequestRef.current === requestId) setSearchLoading(false)
+      }
+    }, 250)
+
+    return () => {
+      window.clearTimeout(timer)
+      if (searchRequestRef.current === requestId) searchRequestRef.current += 1
+    }
+  }, [
+    conversationRefreshKey,
+    createdDateRangeError,
+    createdFrom,
+    createdTo,
+    hasSearchFilters,
+    selectedPersonId,
+    space?.id,
+    trimmedSearchText,
+  ])
 
   async function handleAuth(event: FormEvent<HTMLFormElement>, mode: AuthMode) {
     event.preventDefault()
@@ -546,6 +632,89 @@ function App() {
               <section className="panel conversation-loading" role="status">Carregando combinado…</section>
             ) : (
               <>
+                <section className="panel search-panel" role="search" aria-label="Buscar combinados">
+                  <div className="search-fields">
+                    <label className="search-content-field" htmlFor="commitment-search">
+                      Buscar no combinado ou nas mensagens
+                      <input
+                        id="commitment-search"
+                        type="search"
+                        value={searchText}
+                        onChange={(event) => setSearchText(event.currentTarget.value)}
+                        placeholder="Digite um conteúdo da conversa"
+                      />
+                    </label>
+                    <label htmlFor="participant-search">
+                      Pessoa participante
+                      <input
+                        id="participant-search"
+                        type="search"
+                        list="commitment-participant-options"
+                        value={participantSearch}
+                        onChange={(event) => setParticipantSearch(event.currentTarget.value)}
+                        placeholder="Digite um nome"
+                      />
+                      <datalist id="commitment-participant-options">
+                        {participantOptions.map((member) => <option key={member.user_id} value={member.display_name} />)}
+                      </datalist>
+                    </label>
+                    <div className="search-date-fields">
+                      <label htmlFor="created-from">Criado de
+                        <input id="created-from" type="date" value={createdFrom} onChange={(event) => setCreatedFrom(event.currentTarget.value)} />
+                      </label>
+                      <label htmlFor="created-to">Criado até
+                        <input id="created-to" type="date" value={createdTo} onChange={(event) => setCreatedTo(event.currentTarget.value)} />
+                      </label>
+                    </div>
+                    <button
+                      className="button button-quiet search-clear"
+                      type="button"
+                      disabled={!searchText && !participantSearch && !createdFrom && !createdTo}
+                      onClick={() => {
+                        setSearchText('')
+                        setParticipantSearch('')
+                        setCreatedFrom('')
+                        setCreatedTo('')
+                      }}
+                    >
+                      Limpar filtros
+                    </button>
+                  </div>
+                  <p className="field-hint">A busca inclui pedidos e mensagens. O intervalo usa a data de criação do combinado.</p>
+                  {participantSearch.trim() && !selectedPersonId && (
+                    <p className="field-hint">Selecione uma pessoa sugerida para filtrar por participante.</p>
+                  )}
+                  {searchError && <p className="message message-error" role="alert">{searchError}</p>}
+                </section>
+
+                {hasSearchFilters ? (
+                  <section className="list-section search-results" aria-labelledby="search-results-title">
+                    <div className="section-heading">
+                      <div><p className="eyebrow">PEDIDOS E CONVERSAS</p><h2 id="search-results-title">Resultados da busca</h2></div>
+                      <span className="count">{searchResults?.length ?? 0}</span>
+                    </div>
+                    {searchLoading ? (
+                      <p className="empty-copy" role="status">Buscando combinados…</p>
+                    ) : searchError ? null : searchResults?.length ? (
+                      <>
+                        {searchResults.map((item) => (
+                          <CommitmentPreview
+                            key={item.id}
+                            item={item}
+                            currentUserId={session.user.id}
+                            memberNames={memberNames}
+                            latestMessage={item.matchedMessage ?? item.latestMessage ?? undefined}
+                            onOpen={() => setOpenCommitmentId(item.id)}
+                          />
+                        ))}
+                        {searchResults.length >= 1000 && <p className="field-hint">Mostrando até 1.000 resultados. Refine os filtros para localizar outros combinados.</p>}
+                      </>
+                    ) : (
+                      <p className="empty-copy">Nenhum combinado encontrado com esses filtros.</p>
+                    )}
+                  </section>
+                ) : (
+                  <>
                 <section className="list-section inbox-section">
                   <div className="section-heading">
                     <div><p className="eyebrow">SUAS CONVERSAS</p><h2>Combinados em andamento</h2></div>
@@ -608,6 +777,8 @@ function App() {
                     )))}
                   {commitments.length >= 100 && <p className="field-hint">Mostrando os 100 combinados mais recentes.</p>}
                 </section>
+                  </>
+                )}
               </>
             )}
           </>

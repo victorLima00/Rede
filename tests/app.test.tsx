@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from '../src/App'
+import { localDateBoundary } from '../src/lib/domain'
 
 const mocks = vi.hoisted(() => ({
   auth: {
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   loadDashboard: vi.fn(),
   loadCommitmentConversation: vi.fn(),
   sendCommitmentMessage: vi.fn(),
+  searchCommitments: vi.fn(),
 }))
 
 vi.mock('../src/lib/supabase', () => ({
@@ -38,6 +40,7 @@ vi.mock('../src/lib/api', () => ({
   loadDashboard: mocks.loadDashboard,
   loadCommitmentConversation: mocks.loadCommitmentConversation,
   sendCommitmentMessage: mocks.sendCommitmentMessage,
+  searchCommitments: mocks.searchCommitments,
   acceptInvite: vi.fn(),
   createCommitment: vi.fn(),
   createInvite: vi.fn(),
@@ -71,6 +74,7 @@ describe('App feedback and authentication states', () => {
     mocks.loadDashboard.mockResolvedValue({ space: null, commitments: [], latestMessages: [] })
     mocks.loadCommitmentConversation.mockResolvedValue({ messages: [], events: [] })
     mocks.sendCommitmentMessage.mockResolvedValue(undefined)
+    mocks.searchCommitments.mockResolvedValue([])
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
   })
 
@@ -165,5 +169,65 @@ describe('App feedback and authentication states', () => {
     await waitFor(() => {
       expect(mocks.sendCommitmentMessage).toHaveBeenCalledWith('commitment-test', 'Sim, posso receber.')
     })
+  })
+
+  it('searches commitment text and applies the selected participant and creation-date range', async () => {
+    mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
+    const commitment = {
+      id: 'commitment-search',
+      space_id: 'space-test',
+      creator_id: 'user-test-1',
+      recipient_id: 'user-test-2',
+      body: 'Você consegue receber a encomenda?',
+      due_at: null,
+      status: 'pending' as const,
+      last_action_by: 'user-test-1',
+      last_action_at: '2026-12-01T10:00:00Z',
+      created_at: '2026-12-01T10:00:00Z',
+      updated_at: '2026-12-01T10:00:00Z',
+    }
+    mocks.loadDashboard.mockResolvedValue({
+      space: {
+        id: 'space-test',
+        name: 'Nosso espaço',
+        created_by: 'user-test-1',
+        members: [
+          { user_id: 'user-test-1', display_name: 'Pessoa A', joined_at: '2026-12-01T10:00:00Z' },
+          { user_id: 'user-test-2', display_name: 'Pessoa B', joined_at: '2026-12-01T10:01:00Z' },
+        ],
+      },
+      commitments: [commitment],
+      latestMessages: [],
+    })
+    mocks.searchCommitments.mockResolvedValue([{
+      ...commitment,
+      latestMessage: null,
+      matchedMessage: null,
+    }])
+    render(<App />)
+
+    fireEvent.change(screen.getByLabelText('Buscar no combinado ou nas mensagens'), {
+      target: { value: 'encomenda' },
+    })
+    fireEvent.change(screen.getByLabelText('Pessoa participante'), {
+      target: { value: 'Pessoa B' },
+    })
+    fireEvent.change(screen.getByLabelText('Criado de'), {
+      target: { value: '2026-12-01' },
+    })
+    fireEvent.change(screen.getByLabelText('Criado até'), {
+      target: { value: '2026-12-02' },
+    })
+
+    await waitFor(() => {
+      expect(mocks.searchCommitments).toHaveBeenLastCalledWith({
+        query: 'encomenda',
+        personId: 'user-test-2',
+        createdFrom: localDateBoundary('2026-12-01'),
+        createdBefore: localDateBoundary('2026-12-02', true),
+      })
+    }, { timeout: 3000 })
+    expect(await screen.findByRole('heading', { name: 'Resultados da busca' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Abrir conversa: Você consegue receber a encomenda?' })).toBeVisible()
   })
 })
