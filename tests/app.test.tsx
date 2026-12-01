@@ -12,12 +12,22 @@ const mocks = vi.hoisted(() => ({
     updateUser: vi.fn(),
     signOut: vi.fn(),
   },
+  realtimeChannel: {
+    on: vi.fn(),
+    subscribe: vi.fn(),
+  },
   loadDashboard: vi.fn(),
+  loadCommitmentConversation: vi.fn(),
+  sendCommitmentMessage: vi.fn(),
 }))
 
 vi.mock('../src/lib/supabase', () => ({
   supabaseConfigured: true,
-  supabase: { auth: mocks.auth },
+  supabase: {
+    auth: mocks.auth,
+    channel: vi.fn(() => mocks.realtimeChannel),
+    removeChannel: vi.fn(),
+  },
   friendlyError: (error: unknown) => {
     const message = error instanceof Error ? error.message.toLowerCase() : ''
     return message.includes('invalid login') ? 'E-mail ou senha inválidos.' : 'Sem conexão. Confira a internet e tente novamente.'
@@ -26,6 +36,8 @@ vi.mock('../src/lib/supabase', () => ({
 
 vi.mock('../src/lib/api', () => ({
   loadDashboard: mocks.loadDashboard,
+  loadCommitmentConversation: mocks.loadCommitmentConversation,
+  sendCommitmentMessage: mocks.sendCommitmentMessage,
   acceptInvite: vi.fn(),
   createCommitment: vi.fn(),
   createInvite: vi.fn(),
@@ -53,8 +65,12 @@ describe('App feedback and authentication states', () => {
     mocks.auth.onAuthStateChange.mockReturnValue({
       data: { subscription: { unsubscribe: vi.fn() } },
     })
+    mocks.realtimeChannel.on.mockReturnValue(mocks.realtimeChannel)
+    mocks.realtimeChannel.subscribe.mockReturnValue(mocks.realtimeChannel)
     mocks.auth.signInWithPassword.mockResolvedValue({ error: null })
-    mocks.loadDashboard.mockResolvedValue({ space: null, commitments: [] })
+    mocks.loadDashboard.mockResolvedValue({ space: null, commitments: [], latestMessages: [] })
+    mocks.loadCommitmentConversation.mockResolvedValue({ messages: [], events: [] })
+    mocks.sendCommitmentMessage.mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
   })
 
@@ -96,5 +112,58 @@ describe('App feedback and authentication states', () => {
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Seu espaço ainda não existe' })).toBeVisible())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('opens a commitment conversation and sends a persisted message', async () => {
+    mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
+    mocks.loadDashboard.mockResolvedValue({
+      space: {
+        id: 'space-test',
+        name: 'Nosso espaço',
+        created_by: 'user-test-1',
+        members: [
+          { user_id: 'user-test-1', display_name: 'Pessoa A', joined_at: '2026-12-01T10:00:00Z' },
+          { user_id: 'user-test-2', display_name: 'Pessoa B', joined_at: '2026-12-01T10:01:00Z' },
+        ],
+      },
+      commitments: [{
+        id: 'commitment-test',
+        space_id: 'space-test',
+        creator_id: 'user-test-1',
+        recipient_id: 'user-test-2',
+        body: 'Você consegue receber a encomenda?',
+        due_at: null,
+        status: 'confirmed',
+        last_action_by: 'user-test-2',
+        last_action_at: '2026-12-01T10:05:00Z',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-01T10:00:00Z',
+      }],
+      latestMessages: [],
+    })
+    mocks.loadCommitmentConversation.mockResolvedValue({
+      messages: [],
+      events: [{
+        id: 'event-test',
+        commitment_id: 'commitment-test',
+        from_status: 'pending',
+        to_status: 'confirmed',
+        actor_id: 'user-test-2',
+        created_at: '2026-12-01T10:05:00Z',
+      }],
+    })
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Abrir conversa: Você consegue receber a encomenda?' }))
+    expect(await screen.findByText('COMBINADO')).toBeVisible()
+    expect(await screen.findByText(/mudou o status de/)).toBeVisible()
+    fireEvent.change(screen.getByLabelText('Escreva uma mensagem (até 500 caracteres)'), {
+      target: { value: 'Sim, posso receber.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+
+    await waitFor(() => {
+      expect(mocks.sendCommitmentMessage).toHaveBeenCalledWith('commitment-test', 'Sim, posso receber.')
+    })
   })
 })

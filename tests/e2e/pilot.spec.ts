@@ -43,13 +43,15 @@ test('duas contas entram por convite e confirmam um combinado', async ({ browser
   await expect(pageA.getByText('Aguardando resposta')).toBeVisible()
 
   await pageB.bringToFront()
-  await pageB.getByRole('button', { name: 'Atualizar' }).click()
   await expect(pageB.getByText('Você consegue receber a encomenda amanhã?')).toBeVisible()
+  await pageB.getByRole('button', { name: 'Abrir conversa: Você consegue receber a encomenda amanhã?' }).click()
+  await pageB.getByLabel('Escreva uma mensagem (até 500 caracteres)').fill('Sim, vou receber.')
+  await pageB.getByRole('button', { name: 'Enviar' }).click()
+  await expect(pageA.getByText('Sim, vou receber.')).toBeVisible()
   await pageB.getByRole('button', { name: 'Confirmar' }).click()
   await expect(pageB.getByText('Confirmado')).toBeVisible()
 
   await pageA.bringToFront()
-  await pageA.getByRole('button', { name: 'Atualizar' }).click()
   await expect(pageA.getByText('Confirmado')).toBeVisible()
   await contextA.close()
   await contextB.close()

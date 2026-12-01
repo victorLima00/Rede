@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import type { Session } from '@supabase/supabase-js'
+import { CommitmentConversation } from './components/CommitmentConversation'
 import {
   acceptInvite,
   createCommitment,
@@ -10,7 +11,7 @@ import {
   manageCommitment,
   respondToCommitment,
 } from './lib/api'
-import { characterLength, displayDate, displayTimestamp, statusLabels, validateCommitment, type Commitment, type Space } from './lib/domain'
+import { characterLength, displayDate, displayTimestamp, statusLabels, validateCommitment, type Commitment, type CommitmentMessage, type Space } from './lib/domain'
 import { friendlyError, supabase, supabaseConfigured } from './lib/supabase'
 
 type AuthMode = 'login' | 'signup' | 'reset'
@@ -27,6 +28,7 @@ function App() {
   const [recoveryMode, setRecoveryMode] = useState(false)
   const [space, setSpace] = useState<Space | null>(null)
   const [commitments, setCommitments] = useState<Commitment[]>([])
+  const [latestMessages, setLatestMessages] = useState<CommitmentMessage[]>([])
   const [loadingData, setLoadingData] = useState(false)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const [error, setError] = useState('')
@@ -39,6 +41,9 @@ function App() {
   const [showCreateSpace, setShowCreateSpace] = useState(false)
   const [showCommitmentForm, setShowCommitmentForm] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [openCommitmentId, setOpenCommitmentId] = useState<string | null>(null)
+  const [dashboardRealtimeConnected, setDashboardRealtimeConnected] = useState(false)
+  const [conversationRefreshKey, setConversationRefreshKey] = useState(0)
   const refreshInFlight = useRef(false)
   const userId = session?.user.id
   const {
@@ -64,7 +69,9 @@ function App() {
       if (!nextSession) {
         setSpace(null)
         setCommitments([])
+        setLatestMessages([])
         setLastUpdated(null)
+        setOpenCommitmentId(null)
       }
     })
     return () => data.subscription.unsubscribe()
@@ -81,23 +88,29 @@ function App() {
     }
   }, [])
 
-  const refresh = useCallback(async (quiet = false) => {
-    if (!userId || refreshInFlight.current) return
+  const refresh = useCallback(async (quiet = false): Promise<boolean> => {
+    if (!userId || refreshInFlight.current) return false
     refreshInFlight.current = true
     if (!quiet) setLoadingData(true)
     try {
       const data = await loadDashboard(userId)
       setSpace(data.space)
       setCommitments(data.commitments)
+      setLatestMessages(data.latestMessages ?? [])
       setLastUpdated(new Date())
       setError('')
+      return true
     } catch (caught) {
       setError(friendlyError(caught))
+      return false
     } finally {
       refreshInFlight.current = false
       setLoadingData(false)
     }
   }, [userId])
+  const refreshQuietly = useCallback(async () => {
+    await refresh(true)
+  }, [refresh])
 
   useEffect(() => {
     if (!userId) return
@@ -115,6 +128,31 @@ function App() {
       window.clearTimeout(initialLoad)
     }
   }, [userId, refresh])
+
+  useEffect(() => {
+    const db = supabase
+    if (!db || !userId || !space?.id) return
+    const removeChannel = db.removeChannel.bind(db)
+    const channel = db
+      .channel(`space-inbox-${space.id}`)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'commitments',
+        filter: `space_id=eq.${space.id}`,
+      }, () => {
+        void refreshQuietly()
+        setConversationRefreshKey((key) => key + 1)
+      })
+      .subscribe((status) => {
+        setDashboardRealtimeConnected(status === 'SUBSCRIBED')
+      })
+
+    return () => {
+      setDashboardRealtimeConnected(false)
+      void removeChannel(channel)
+    }
+  }, [space?.id, userId, refreshQuietly])
 
   const memberNames = useMemo(
     () => new Map((space?.members ?? []).map((member) => [member.user_id, member.display_name])),
@@ -195,6 +233,7 @@ function App() {
     else {
       setInviteToken(null)
       setInviteUrl('')
+      setOpenCommitmentId(null)
     }
   }
 
@@ -292,10 +331,10 @@ function App() {
     setError('')
     setActionBusy('create')
     try {
-      await createCommitment(space.id, recipientId, body, dueAt)
+      const commitmentId = await createCommitment(space.id, recipientId, body, dueAt)
       setShowCommitmentForm(false)
-      setNotice('Combinado enviado. A outra pessoa verá a resposta ao abrir o app.')
-      await refresh()
+      setNotice('Combinado enviado. A conversa está pronta.')
+      if (await refresh()) setOpenCommitmentId(commitmentId)
     } catch (caught) {
       setError(friendlyError(caught))
     } finally {
@@ -363,10 +402,14 @@ function App() {
     )
   }
 
-  const received = commitments.filter((item) => item.recipient_id === session.user.id && item.status === 'pending')
-  const responded = commitments.filter((item) => item.recipient_id === session.user.id && ['confirmed', 'declined'].includes(item.status))
-  const active = commitments.filter((item) => item.creator_id === session.user.id && ['pending', 'confirmed', 'declined'].includes(item.status))
+  const needsResponse = commitments.filter((item) => item.recipient_id === session.user.id && item.status === 'pending')
+  const needsResponseIds = new Set(needsResponse.map((item) => item.id))
+  const active = commitments.filter(
+    (item) => ['pending', 'confirmed', 'declined'].includes(item.status) && !needsResponseIds.has(item.id),
+  )
   const history = commitments.filter((item) => ['completed', 'cancelled'].includes(item.status))
+  const latestMessageByCommitment = new Map(latestMessages.map((message) => [message.commitment_id, message]))
+  const openCommitment = commitments.find((item) => item.id === openCommitmentId) ?? null
 
   return (
     <main className="app-shell">
@@ -452,7 +495,10 @@ function App() {
                 </div>
               )}
               {space.members.length === 2 && (
-                <button className="button button-primary" type="button" onClick={() => setShowCommitmentForm((shown) => !shown)} disabled={!online}>
+                <button className="button button-primary" type="button" onClick={() => {
+                  setOpenCommitmentId(null)
+                  setShowCommitmentForm((shown) => !shown)
+                }} disabled={!online}>
                   {showCommitmentForm ? 'Fechar' : 'Novo combinado'}
                 </button>
               )}
@@ -483,39 +529,87 @@ function App() {
               </section>
             )}
 
-            <section className="list-section" aria-labelledby="needs-title">
-              <div className="section-heading"><div><p className="eyebrow">SUA VEZ</p><h2 id="needs-title">Precisa da sua resposta</h2></div><span className="count">{received.length}</span></div>
-              {received.length === 0 ? <p className="empty-copy">Nenhum combinado aguardando sua resposta.</p> : received.map((item) => (
-                <CommitmentCard key={item.id} item={item} currentUserId={session.user.id} memberNames={memberNames} busy={actionBusy === item.id} onAction={commitmentAction} />
-              ))}
-            </section>
+            {openCommitmentId && openCommitment ? (
+              <CommitmentConversation
+                key={openCommitment.id}
+                commitment={openCommitment}
+                currentUserId={session.user.id}
+                memberNames={memberNames}
+                busy={actionBusy === openCommitment.id}
+                realtimeConnected={dashboardRealtimeConnected}
+                refreshKey={conversationRefreshKey}
+                onBack={() => setOpenCommitmentId(null)}
+                onAction={(action) => commitmentAction(openCommitment, action)}
+                onRefresh={refreshQuietly}
+              />
+            ) : openCommitmentId ? (
+              <section className="panel conversation-loading" role="status">Carregando combinado…</section>
+            ) : (
+              <>
+                <section className="list-section inbox-section">
+                  <div className="section-heading">
+                    <div><p className="eyebrow">SUAS CONVERSAS</p><h2>Combinados em andamento</h2></div>
+                    <span className="count">{needsResponse.length + active.length}</span>
+                  </div>
+                  <p className="inbox-sync-label" role="status">
+                    {dashboardRealtimeConnected ? 'Conectado em tempo real' : 'Atualiza automaticamente enquanto o app estiver aberto'}
+                  </p>
+                  {needsResponse.length === 0 && active.length === 0 && (
+                    <p className="empty-copy">Seus novos combinados e conversas aparecerão aqui.</p>
+                  )}
+                  {needsResponse.length > 0 && (
+                    <div className="inbox-group">
+                      <h3>Precisa da sua resposta <span className="count">{needsResponse.length}</span></h3>
+                      {needsResponse.map((item) => (
+                        <CommitmentPreview
+                          key={item.id}
+                          item={item}
+                          currentUserId={session.user.id}
+                          memberNames={memberNames}
+                          latestMessage={latestMessageByCommitment.get(item.id)}
+                          onOpen={() => setOpenCommitmentId(item.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {active.length > 0 && (
+                    <div className="inbox-group">
+                      <h3>Acompanhando <span className="count">{active.length}</span></h3>
+                      {active.map((item) => (
+                        <CommitmentPreview
+                          key={item.id}
+                          item={item}
+                          currentUserId={session.user.id}
+                          memberNames={memberNames}
+                          latestMessage={latestMessageByCommitment.get(item.id)}
+                          onOpen={() => setOpenCommitmentId(item.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
 
-            <section className="list-section" aria-labelledby="following-title">
-              <div className="section-heading"><div><p className="eyebrow">CRIADOS POR VOCÊ</p><h2 id="following-title">Acompanhando</h2></div><span className="count">{active.length}</span></div>
-              {active.length === 0 ? <p className="empty-copy">Seus combinados em andamento aparecerão aqui.</p> : active.map((item) => (
-                <CommitmentCard key={item.id} item={item} currentUserId={session.user.id} memberNames={memberNames} busy={actionBusy === item.id} onAction={commitmentAction} />
-              ))}
-            </section>
-
-            {responded.length > 0 && (
-              <section className="list-section" aria-labelledby="responded-title">
-                <div className="section-heading"><div><p className="eyebrow">RESPONDIDOS POR VOCÊ</p><h2 id="responded-title">Suas respostas</h2></div><span className="count">{responded.length}</span></div>
-                {responded.map((item) => (
-                  <CommitmentCard key={item.id} item={item} currentUserId={session.user.id} memberNames={memberNames} busy={actionBusy === item.id} onAction={commitmentAction} />
-                ))}
-              </section>
+                <section className="list-section history-section">
+                  <button className="history-toggle" type="button" onClick={() => setHistoryOpen((open) => !open)} aria-expanded={historyOpen}>
+                    <span><span className="eyebrow">FINALIZADOS</span><strong>Histórico ({history.length})</strong></span>
+                    <span aria-hidden="true">{historyOpen ? '−' : '+'}</span>
+                  </button>
+                  {historyOpen && (history.length === 0
+                    ? <p className="empty-copy">O histórico está vazio.</p>
+                    : history.map((item) => (
+                      <CommitmentPreview
+                        key={item.id}
+                        item={item}
+                        currentUserId={session.user.id}
+                        memberNames={memberNames}
+                        latestMessage={latestMessageByCommitment.get(item.id)}
+                        onOpen={() => setOpenCommitmentId(item.id)}
+                      />
+                    )))}
+                  {commitments.length >= 100 && <p className="field-hint">Mostrando os 100 combinados mais recentes.</p>}
+                </section>
+              </>
             )}
-
-            <section className="list-section history-section">
-              <button className="history-toggle" type="button" onClick={() => setHistoryOpen((open) => !open)} aria-expanded={historyOpen}>
-                <span><span className="eyebrow">FINALIZADOS</span><strong>Histórico ({history.length})</strong></span>
-                <span aria-hidden="true">{historyOpen ? '−' : '+'}</span>
-              </button>
-              {historyOpen && (history.length === 0
-                ? <p className="empty-copy">O histórico está vazio.</p>
-                : history.map((item) => <CommitmentCard key={item.id} item={item} currentUserId={session.user.id} memberNames={memberNames} busy={false} onAction={commitmentAction} />))}
-              {commitments.length >= 100 && <p className="field-hint">Mostrando os 100 combinados mais recentes.</p>}
-            </section>
           </>
         )}
 
@@ -526,7 +620,7 @@ function App() {
               <h3>Instalar no celular</h3>
               <p><strong>iPhone:</strong> abra este endereço no Safari, toque em Compartilhar → Adicionar à Tela de Início e abra pelo novo ícone.</p>
               <p><strong>Android:</strong> abra no Chrome e use Instalar app ou Adicionar à tela inicial, conforme o menu apresentado.</p>
-              <p>É necessário estar conectado à internet para consultar e alterar combinados. Não há notificações automáticas: abra o app para ver atualizações. Este app não é para urgências.</p>
+              <p>É necessário estar conectado à internet para consultar e alterar combinados. As mensagens da conversa são visíveis às duas pessoas e não podem ser editadas. As atualizações ao vivo dependem do app aberto e conectado; não há notificações com o app fechado. Este app não é para urgências.</p>
               <h3>Privacidade no piloto</h3>
               <p>Use apenas combinados cotidianos, não urgentes e de baixo risco. Não inclua informações de saúde ou outros dados sensíveis. Antes de usar dados reais, ambas as pessoas devem concordar com este teste. Cada pessoa pode sair pelo botão Sair; para excluir os dados e as contas do piloto, a pessoa responsável pelo projeto deve seguir “Exclusão de dados” no README e remover as contas em Supabase Auth.</p>
               <p>Sem push ou garantia de disponibilidade. A atualização periódica ocorre somente enquanto esta tela estiver visível.</p>
@@ -586,48 +680,40 @@ function AuthScreen({
   )
 }
 
-function CommitmentCard({
+function CommitmentPreview({
   item,
   currentUserId,
   memberNames,
-  busy,
-  onAction,
+  latestMessage,
+  onOpen,
 }: {
   item: Commitment
   currentUserId: string
   memberNames: Map<string, string>
-  busy: boolean
-  onAction: (item: Commitment, action: 'confirm' | 'decline' | 'cancel' | 'complete') => void
+  latestMessage: CommitmentMessage | undefined
+  onOpen: () => void
 }) {
   const isRecipient = item.recipient_id === currentUserId
+  const otherMemberId = isRecipient ? item.creator_id : item.recipient_id
+  const preview = latestMessage
+    ? `${latestMessage.sender_id === currentUserId ? 'Você' : memberNames.get(latestMessage.sender_id) ?? 'Pessoa'}: ${latestMessage.body}`
+    : item.body
   return (
-    <article className="commitment-card">
-      <div className="commitment-topline">
-        <span className={`status-pill status-${item.status}`}>{statusLabels[item.status]}</span>
-        <span className="commitment-date">{displayDate(item.due_at)}</span>
-      </div>
-      <p className="commitment-body">{item.body}</p>
-      <p className="commitment-meta">
-        {isRecipient ? 'De' : 'Para'} {memberNames.get(isRecipient ? item.creator_id : item.recipient_id) ?? 'Pessoa'}
-        {' · Atualizado por '}
-        {memberNames.get(item.last_action_by) ?? 'Pessoa'}
-        {' · '}
-        <time dateTime={item.last_action_at}>{displayTimestamp(item.last_action_at)}</time>
-      </p>
-      <div className="card-actions">
-        {isRecipient && item.status === 'pending' && <>
-          <button className="button button-primary" type="button" disabled={busy || !navigator.onLine} onClick={() => onAction(item, 'confirm')}>Confirmar</button>
-          <button className="button button-quiet" type="button" disabled={busy || !navigator.onLine} onClick={() => onAction(item, 'decline')}>Não consigo</button>
-        </>}
-        {isRecipient && item.status === 'confirmed' && (
-          <button className="button button-quiet" type="button" disabled={busy || !navigator.onLine} onClick={() => onAction(item, 'decline')}>Não consigo mais</button>
-        )}
-        {!isRecipient && ['pending', 'confirmed', 'declined'].includes(item.status) && <>
-          {item.status === 'confirmed' && <button className="button button-primary" type="button" disabled={busy || !navigator.onLine} onClick={() => onAction(item, 'complete')}>Marcar como concluído</button>}
-          <button className="button button-quiet" type="button" disabled={busy || !navigator.onLine} onClick={() => onAction(item, 'cancel')}>Cancelar</button>
-        </>}
-      </div>
-    </article>
+    <button className="conversation-preview" type="button" onClick={onOpen} aria-label={`Abrir conversa: ${item.body}`}>
+      <span className="preview-avatar" aria-hidden="true">{(memberNames.get(otherMemberId) ?? 'P').slice(0, 1).toLocaleUpperCase('pt-BR')}</span>
+      <span className="preview-content">
+        <span className="preview-topline">
+          <strong>{memberNames.get(otherMemberId) ?? 'Pessoa'}</strong>
+          <time dateTime={item.updated_at}>{displayTimestamp(item.updated_at)}</time>
+        </span>
+        <span className="preview-snippet">{preview}</span>
+        <span className="preview-bottomline">
+          <span className={`status-pill status-${item.status}`}>{statusLabels[item.status]}</span>
+          <span>{displayDate(item.due_at)}</span>
+        </span>
+      </span>
+      <span className="preview-chevron" aria-hidden="true">›</span>
+    </button>
   )
 }
 

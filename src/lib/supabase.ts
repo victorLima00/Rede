@@ -43,5 +43,7 @@ export function friendlyError(error: unknown): string {
   if (message.includes('not_authorized')) return 'Sua conta não pode realizar esta ação.'
   if (message.includes('due_date_must_be_future')) return 'Escolha uma data e horário futuros.'
   if (message.includes('invalid_text')) return 'O texto deve ter entre 1 e 200 caracteres.'
+  if (message.includes('invalid_message')) return 'A mensagem deve ter entre 1 e 500 caracteres.'
+  if (message.includes('commitment_closed')) return 'Este combinado foi finalizado e não aceita novas mensagens.'
   return 'Não foi possível concluir. Tente novamente.'
 }

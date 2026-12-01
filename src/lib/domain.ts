@@ -14,6 +14,23 @@ export interface Commitment {
   updated_at: string
 }
 
+export interface CommitmentMessage {
+  id: string
+  commitment_id: string
+  sender_id: string
+  body: string
+  created_at: string
+}
+
+export interface CommitmentStatusEvent {
+  id: string
+  commitment_id: string
+  from_status: CommitmentStatus
+  to_status: CommitmentStatus
+  actor_id: string
+  created_at: string
+}
+
 export interface SpaceMember {
   user_id: string
   display_name: string
@@ -43,6 +60,12 @@ export function validateCommitment(text: string, dueAt: string | null, now = Dat
   const length = characterLength(text.trim())
   if (length < 1 || length > 200) return 'O texto deve ter entre 1 e 200 caracteres.'
   if (dueAt && new Date(dueAt).getTime() <= now) return 'Escolha uma data e horário futuros.'
+  return null
+}
+
+export function validateChatMessage(text: string): string | null {
+  const length = characterLength(text.trim())
+  if (length < 1 || length > 500) return 'A mensagem deve ter entre 1 e 500 caracteres.'
   return null
 }
 

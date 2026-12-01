@@ -47,7 +47,7 @@ npx supabase db reset
 npm run test:db
 ```
 
-O teste SQL usa pgTAP, três identidades descartáveis e rollback. Ele exercita convite usado/expirado/revogado, limite de duas pessoas, isolamento, permissões diretas e transições. Não o execute contra um projeto com dados reais.
+Os testes SQL usam pgTAP, identidades descartáveis e rollback. Eles exercitam convites, limite de duas pessoas, isolamento, permissões diretas, transições do combinado e acesso/escrita da conversa. Não os execute contra um projeto com dados reais.
 
 Verificações de front-end:
 
@@ -77,9 +77,12 @@ Se Docker/Supabase CLI ou as contas de navegador não estiverem disponíveis, os
 ## Banco, autorização e convites
 
 - RLS está habilitada em todas as tabelas. `anon` não lê os dados; o cliente autenticado só lê seu espaço, seus dois membros e os combinados desse espaço.
+- Mensagens e eventos de estado só podem ser lidos por membros do espaço. Mensagens são imutáveis e enviadas por RPC; o banco impede novas mensagens após cancelamento ou conclusão.
 - Inserção/alteração de membro, convite e estado do combinado é feita por RPC transacional; não há escrita direta dessas tabelas pela API.
 - A criação/aceitação de convite bloqueia a linha do espaço e valida capacidade dentro da transação. Só um hash SHA-256 do token aleatório de 256 bits fica no banco; o token é transportado no fragmento `#convite=...`, não na requisição inicial ao servidor. O convite dura 48 horas e só pode ser aceito uma vez.
-- As mudanças de estado bloqueiam a linha do combinado; servidor valida ator, estado anterior e transição, e grava ator/horário. Não confie nos botões da interface como autorização.
+- As mudanças de estado bloqueiam a linha do combinado; servidor valida ator, estado anterior e transição, e grava ator/horário no histórico da conversa. Não confie nos botões da interface como autorização.
+- Supabase Realtime atualiza mensagens e estados enquanto a conversa está aberta e conectada. Ao reconectar ou voltar ao app, o estado é consultado novamente; não há push, indicador de leitura ou garantia de entrega.
+- A migração não consegue reconstruir mudanças de estado anteriores à instalação do histórico; somente mudanças posteriores ficam na linha do tempo.
 - O service worker precacheia apenas arquivos estáticos locais. Não há cache em runtime de dados, respostas Supabase, sessões ou convites; não há fila offline.
 - Nenhum sistema de analytics, anúncios, fonte web externa, localização ou push está instalado.
 
@@ -125,7 +128,7 @@ Faça somente depois de publicar HTTPS, testar SMTP e confirmar consentimento da
 
 ## Privacidade e exclusão de dados
 
-Cada adulto usa sua própria conta. Dados de perfis, espaços, convites e combinados ficam no projeto Supabase do piloto. Os membros devem concordar com o tratamento antes de inserir conteúdo real. Não há botão de autoexclusão nesta versão: para retirar uma pessoa do piloto, interrompa o uso e a pessoa responsável deve apagar o espaço e coordenar a exclusão da conta conforme o pedido. Excluir o espaço apaga convites, membros e combinados dos dois; isso deve ser explicado a ambos antes.
+Cada adulto usa sua própria conta. Dados de perfis, espaços, convites, combinados e mensagens ficam no projeto Supabase do piloto. Os membros devem concordar com o tratamento antes de inserir conteúdo real. Não há botão de autoexclusão nesta versão: para retirar uma pessoa do piloto, interrompa o uso e a pessoa responsável deve apagar o espaço e coordenar a exclusão da conta conforme o pedido. Excluir o espaço apaga convites, membros, combinados e conversas dos dois; isso deve ser explicado a ambos antes.
 
 Para apagar **um espaço específico** e todo seu conteúdo, depois de obter a autorização apropriada e confirmar o ID correto, use o SQL Editor do projeto:
 
@@ -144,7 +147,8 @@ As chaves estrangeiras removem os registros dependentes. Isso é irreversível. 
 
 ## Limitações conhecidas do primeiro piloto
 
-- Sem push, chat, comentários, anexos, localização, funcionamento offline ou garantia de entrega/execução.
+- Conversa de texto limitada a 500 caracteres por mensagem; sem edição/exclusão de mensagens, anexos, indicador de digitação, confirmação de leitura, funcionamento offline ou garantia de entrega/execução.
+- Atualizações em tempo real só enquanto o app estiver aberto e conectado; não há push.
 - Consulta automática a cada 30 segundos apenas enquanto a tela estiver visível; Atualizar busca o estado confirmado pelo servidor.
 - O histórico apresenta até os 100 combinados mais recentes.
 - O dono do projeto precisa gerenciar solicitações de exclusão; não existe autoexclusão no app.

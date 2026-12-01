@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { displayDate, statusLabels, validateCommitment } from '../src/lib/domain'
+import { displayDate, statusLabels, validateChatMessage, validateCommitment } from '../src/lib/domain'
 
 describe('validateCommitment', () => {
   const now = new Date('2026-11-30T12:00:00.000Z').getTime()
@@ -26,6 +26,15 @@ describe('validateCommitment', () => {
 describe('displayDate', () => {
   it('does not invent a due date when none exists', () => {
     expect(displayDate(null)).toBe('Sem prazo definido')
+  })
+
+  describe('validateChatMessage', () => {
+    it('accepts messages up to 500 characters and rejects blank or oversized messages', () => {
+      expect(validateChatMessage('  Olá  ')).toBeNull()
+      expect(validateChatMessage('😀'.repeat(500))).toBeNull()
+      expect(validateChatMessage(' \n ')).toBe('A mensagem deve ter entre 1 e 500 caracteres.')
+      expect(validateChatMessage('a'.repeat(501))).toBe('A mensagem deve ter entre 1 e 500 caracteres.')
+    })
   })
 
   it('provides labels for every server-side status', () => {

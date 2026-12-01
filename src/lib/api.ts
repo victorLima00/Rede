@@ -1,12 +1,16 @@
 import { supabase } from './supabase'
-import type { Commitment, Space, SpaceMember } from './domain'
+import type { Commitment, CommitmentMessage, CommitmentStatusEvent, Space, SpaceMember } from './domain'
 
 function client() {
   if (!supabase) throw new Error('Supabase não está configurado.')
   return supabase
 }
 
-export async function loadDashboard(userId: string): Promise<{ space: Space | null; commitments: Commitment[] }> {
+export async function loadDashboard(userId: string): Promise<{
+  space: Space | null
+  commitments: Commitment[]
+  latestMessages: CommitmentMessage[]
+}> {
   const db = client()
   const { data: membership, error: membershipError } = await db
     .from('space_members')
@@ -14,7 +18,7 @@ export async function loadDashboard(userId: string): Promise<{ space: Space | nu
     .eq('user_id', userId)
     .maybeSingle()
   if (membershipError) throw membershipError
-  if (!membership) return { space: null, commitments: [] }
+  if (!membership) return { space: null, commitments: [], latestMessages: [] }
 
   const { data: spaceRow, error: spaceError } = await db
     .from('spaces')
@@ -51,9 +55,46 @@ export async function loadDashboard(userId: string): Promise<{ space: Space | nu
     .order('updated_at', { ascending: false })
     .limit(100)
   if (commitmentsError) throw commitmentsError
+  const commitmentIds = (commitments ?? []).map((commitment) => commitment.id)
+  let latestMessages: CommitmentMessage[] = []
+  if (commitmentIds.length > 0) {
+    const { data, error: messagesError } = await db.rpc('latest_commitment_messages', {
+      p_commitment_ids: commitmentIds,
+    })
+    if (messagesError) throw messagesError
+    latestMessages = (data ?? []) as CommitmentMessage[]
+  }
   return {
     space: { ...spaceRow, members } as Space,
     commitments: (commitments ?? []) as Commitment[],
+    latestMessages,
+  }
+}
+
+export async function loadCommitmentConversation(commitmentId: string): Promise<{
+  messages: CommitmentMessage[]
+  events: CommitmentStatusEvent[]
+}> {
+  const db = client()
+  const [messagesResult, eventsResult] = await Promise.all([
+    db
+      .from('commitment_messages')
+      .select('id,commitment_id,sender_id,body,created_at')
+      .eq('commitment_id', commitmentId)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true }),
+    db
+      .from('commitment_status_events')
+      .select('id,commitment_id,from_status,to_status,actor_id,created_at')
+      .eq('commitment_id', commitmentId)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true }),
+  ])
+  if (messagesResult.error) throw messagesResult.error
+  if (eventsResult.error) throw eventsResult.error
+  return {
+    messages: (messagesResult.data ?? []) as CommitmentMessage[],
+    events: (eventsResult.data ?? []) as CommitmentStatusEvent[],
   }
 }
 
@@ -81,12 +122,22 @@ export async function createCommitment(
   recipientId: string,
   body: string,
   dueAt: string | null,
-): Promise<void> {
-  const { error } = await client().rpc('create_commitment', {
+): Promise<string> {
+  const { data, error } = await client().rpc('create_commitment', {
     p_space_id: spaceId,
     p_recipient_id: recipientId,
     p_body: body,
     p_due_at: dueAt,
+  })
+  if (error) throw error
+  if (typeof data !== 'string') throw new Error('O servidor não retornou o combinado criado.')
+  return data
+}
+
+export async function sendCommitmentMessage(commitmentId: string, body: string): Promise<void> {
+  const { error } = await client().rpc('send_commitment_message', {
+    p_commitment_id: commitmentId,
+    p_body: body,
   })
   if (error) throw error
 }
