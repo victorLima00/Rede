@@ -1,0 +1,56 @@
+export type CommitmentStatus = 'pending' | 'confirmed' | 'declined' | 'cancelled' | 'completed'
+
+export interface Commitment {
+  id: string
+  space_id: string
+  creator_id: string
+  recipient_id: string
+  body: string
+  due_at: string | null
+  status: CommitmentStatus
+  last_action_by: string
+  last_action_at: string
+  created_at: string
+  updated_at: string
+}
+
+export interface SpaceMember {
+  user_id: string
+  display_name: string
+  joined_at: string
+}
+
+export interface Space {
+  id: string
+  name: string
+  created_by: string
+  members: SpaceMember[]
+}
+
+export const statusLabels: Record<CommitmentStatus, string> = {
+  pending: 'Aguardando resposta',
+  confirmed: 'Confirmado',
+  declined: 'Não consigo',
+  cancelled: 'Cancelado',
+  completed: 'Concluído',
+}
+
+export function characterLength(value: string): number {
+  return Array.from(value).length
+}
+
+export function validateCommitment(text: string, dueAt: string | null, now = Date.now()): string | null {
+  const length = characterLength(text.trim())
+  if (length < 1 || length > 200) return 'O texto deve ter entre 1 e 200 caracteres.'
+  if (dueAt && new Date(dueAt).getTime() <= now) return 'Escolha uma data e horário futuros.'
+  return null
+}
+
+export function displayDate(value: string | null): string {
+  if (!value) return 'Sem prazo definido'
+  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
+}
+
+export function displayTimestamp(value: string): string {
+  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
+}
