@@ -12,6 +12,19 @@ export interface Commitment {
   last_action_at: string
   created_at: string
   updated_at: string
+  participants?: CommitmentParticipant[]
+}
+
+export interface CommitmentParticipant {
+  commitment_id: string
+  user_id: string
+  role: 'creator' | 'recipient'
+  access_status: 'active' | 'invited' | 'declined'
+  response_status: 'pending' | 'confirmed' | 'declined'
+  added_by: string
+  added_at: string
+  joined_at: string | null
+  display_name: string
 }
 
 export interface CommitmentMessage {
@@ -31,9 +44,38 @@ export interface CommitmentStatusEvent {
   created_at: string
 }
 
+export interface CommitmentParticipantEvent {
+  id: string
+  commitment_id: string
+  actor_id: string
+  subject_id: string
+  event_type: 'recipient_invited' | 'participant_joined' | 'invite_declined' | 'response_confirmed' | 'response_declined'
+  created_at: string
+}
+
 export interface CommitmentSearchResult extends Commitment {
   latestMessage: CommitmentMessage | null
   matchedMessage: CommitmentMessage | null
+}
+
+export interface Contact {
+  user_id: string
+  display_name: string
+  description: string
+  is_online: boolean
+  created_at: string
+}
+
+export interface UserProfile {
+  display_name: string
+  description: string
+}
+
+export interface ContactRequest {
+  user_id: string
+  display_name: string
+  direction: 'incoming' | 'outgoing'
+  created_at: string
 }
 
 export interface SpaceMember {

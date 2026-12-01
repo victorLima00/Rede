@@ -1,8 +1,8 @@
 # Rede
 
-PWA experimental para duas pessoas tornarem pedidos cotidianos em combinados explícitos. Interface em português, React + TypeScript + Vite, Supabase Auth/Postgres com RLS e Vercel. Não é um app nativo, não envia push e não serve para emergências.
+PWA experimental para pessoas transformarem pedidos cotidianos entre contatos em combinados explícitos, individuais ou em grupo. Interface em português, React + TypeScript + Vite, Supabase Auth/Postgres com RLS e Vercel. Não é um app nativo, não envia push e não serve para emergências.
 
-> **Piloto:** use somente tarefas entre adultos, não urgentes e de baixo risco. Não inclua dados de saúde, localização, crianças, credenciais ou outras informações sensíveis. As duas pessoas precisam concordar explicitamente com o teste e com o uso dos dados. O serviço não tem garantia de disponibilidade.
+> **Piloto:** use somente tarefas entre adultos, não urgentes e de baixo risco. Não inclua dados de saúde, localização, crianças, credenciais ou outras informações sensíveis. Todos os participantes precisam concordar explicitamente com o teste e com o uso dos dados. O serviço não tem garantia de disponibilidade.
 
 ## Requisitos
 
@@ -47,7 +47,7 @@ npx supabase db reset
 npm run test:db
 ```
 
-Os testes SQL usam pgTAP, identidades descartáveis e rollback. Eles exercitam convites, limite de duas pessoas, isolamento, permissões diretas, transições do combinado, acesso/escrita da conversa e a busca por conteúdo, participante e data. Não os execute contra um projeto com dados reais.
+Os testes SQL usam pgTAP, identidades descartáveis e rollback. Eles exercitam convites, contatos, participantes múltiplos, respostas individuais, entrada tardia com histórico protegido, isolamento, permissões diretas, perfil, presença, transições do combinado, conversa e busca por conteúdo, participante e data. Não os execute contra um projeto com dados reais.
 
 Verificações de front-end:
 
@@ -59,7 +59,7 @@ npm run build
 
 Fluxo de navegador ponta a ponta:
 
-1. Crie **duas contas exclusivamente para teste**, confirme os e-mails e verifique que ambas ainda não pertencem a espaços. Não reutilize contas pessoais ou do piloto.
+1. Crie **duas contas exclusivamente para teste**, confirme os e-mails e verifique que não há contatos nem combinados de teste anteriores. Não reutilize contas pessoais ou do piloto. O app cria um espaço pessoal automaticamente.
 2. Crie `.env.e2e.local` na raiz (não faça commit) com as quatro variáveis abaixo. Use senhas de teste únicas e não as envie em mensagens:
 
    ```dotenv
@@ -69,19 +69,23 @@ Fluxo de navegador ponta a ponta:
    E2E_USER_B_PASSWORD=
    ```
 
-3. Execute `npm run test:e2e`. O teste entra com a conta A, cria um espaço e convite, aceita pela conta B e confirma um combinado. O estado inicial das contas é importante: se já estiverem vinculadas a um espaço, o teste deve falhar no isolamento esperado, não apagar os dados por conta própria.
+3. Execute `npm run test:e2e`. O teste entra com a conta A, cria um link de contato, aceita pela conta B e confirma um combinado. O estado inicial das contas é importante: contas com histórico de teste podem alterar os resultados; o teste não apaga dados por conta própria.
 4. Apague as contas e os dados de teste ao terminar, conforme “Exclusão de dados”.
 
 Se Docker/Supabase CLI ou as contas de navegador não estiverem disponíveis, os respectivos testes não foram executados. Teste de navegador em computador não substitui os dois celulares.
 
 ## Banco, autorização e convites
 
-- RLS está habilitada em todas as tabelas. `anon` não lê os dados; o cliente autenticado só lê seu espaço, seus dois membros e os combinados desse espaço.
-- Mensagens e eventos de estado só podem ser lidos por membros do espaço. Mensagens são imutáveis e enviadas por RPC; o banco impede novas mensagens após cancelamento ou conclusão.
-- A busca consulta o texto do combinado e de todas as mensagens, filtra pelos membros do espaço e pela data local de criação. Retorna até 1.000 resultados mais recentes; use mais de um filtro se precisar restringir a busca.
-- Inserção/alteração de membro, convite e estado do combinado é feita por RPC transacional; não há escrita direta dessas tabelas pela API.
-- A criação/aceitação de convite bloqueia a linha do espaço e valida capacidade dentro da transação. Só um hash SHA-256 do token aleatório de 256 bits fica no banco; o token é transportado no fragmento `#convite=...`, não na requisição inicial ao servidor. O convite dura 48 horas e só pode ser aceito uma vez.
-- As mudanças de estado bloqueiam a linha do combinado; servidor valida ator, estado anterior e transição, e grava ator/horário no histórico da conversa. Não confie nos botões da interface como autorização.
+- RLS está habilitada em todas as tabelas. `anon` não lê os dados; um contato só vê combinados dos quais participa. Convites para entrar em um combinado mostram apenas o pedido até o aceite; mensagens e histórico ficam disponíveis após entrar.
+- Em **Meu perfil**, cada pessoa pode editar o nome e a descrição; o e-mail é somente leitura e a troca de senha confirma a senha atual. A descrição só é visível para contatos aceitos. O telefone foi adiado até existir verificação por SMS, e foto de perfil é uma melhoria futura.
+- A presença online é automática: o app atualiza o status a cada 30 segundos enquanto está aberto, visível e conectado; o servidor considera Offline após 90 segundos sem atualização, e as telas atualizam esse indicador em até 30 segundos. Só contatos aceitos veem o status; o horário exato não é exposto. Não é um indicador de leitura nem garante disponibilidade.
+- Contatos são encontrados por e-mail exato de uma conta cadastrada ou adicionados por link de uso único. A outra pessoa precisa aceitar o pedido. A busca por telefone ainda não está disponível; ela exigirá verificação do número por SMS.
+- Um combinado pode incluir vários contatos aceitos. Cada destinatário tem resposta independente; o combinado só pode ser concluído quando todos os participantes ativos confirmam. Somente quem criou pode adicionar contatos depois. Cada novo participante aceita o convite e, ao entrar, recebe acesso às mensagens anteriores.
+- Mensagens e eventos de conversa são imutáveis e enviados por RPC; o banco impede novas mensagens após cancelamento ou conclusão.
+- A busca consulta o texto do combinado e das mensagens; filtros avançados por participante e data local de criação ficam recolhidos no botão “Filtros”. No Histórico, exibe apenas combinados concluídos ou cancelados. Retorna até 1.000 resultados mais recentes; use mais de um filtro se precisar restringir a busca.
+- Inserção/alteração de contatos, convites, participantes e respostas é feita por RPC transacional; não há escrita direta dessas tabelas pela API.
+- Links de contato usam tokens aleatórios de 256 bits, guardados no banco somente como hash SHA-256 e transportados no fragmento `#contato=...`, não na requisição inicial ao servidor. Duram 48 horas e só podem ser aceitos uma vez. Links antigos `#convite=...` continuam aceitos.
+- Mudanças de resposta e estado bloqueiam a linha do combinado; o servidor valida ator, participante, estado anterior e transição. Não confie nos botões da interface como autorização.
 - Supabase Realtime atualiza mensagens e estados enquanto a conversa está aberta e conectada. Ao reconectar ou voltar ao app, o estado é consultado novamente; não há push, indicador de leitura ou garantia de entrega.
 - A migração não consegue reconstruir mudanças de estado anteriores à instalação do histórico; somente mudanças posteriores ficam na linha do tempo.
 - O service worker precacheia apenas arquivos estáticos locais. Não há cache em runtime de dados, respostas Supabase, sessões ou convites; não há fila offline.
@@ -96,7 +100,7 @@ Faça isso em um projeto dedicado ao piloto, sem registros pessoais de produçã
 3. No Supabase → Authentication → URL Configuration:
    - Site URL: endereço HTTPS de produção da Vercel.
    - Redirect URLs: inclua o domínio de produção e o endereço local exato usado durante o desenvolvimento/teste. Não use curingas amplos.
-4. Em Authentication → Providers → Email, mantenha e-mail/senha habilitado e confirmação de e-mail ativa. Deixe cadastro habilitado enquanto cria e confirma as duas contas do piloto; depois, avalie desativá-lo no painel, sem impedir login e recuperação.
+4. Em Authentication → Providers → Email, mantenha e-mail/senha habilitado e confirmação de e-mail ativa. Deixe cadastro habilitado enquanto cria e confirma as contas do piloto; depois, avalie desativá-lo no painel, sem impedir login e recuperação.
 5. Em Authentication → SMTP Settings, configure SMTP próprio pelo painel. Confira preço/limites do provedor, domínio e requisitos de DNS atuais; configure remetente, autenticação TLS e registros de domínio (por exemplo SPF/DKIM conforme o provedor). Digite credenciais somente no campo seguro do painel; nunca no chat, terminal compartilhado ou Git.
 6. Use o fluxo de recuperação/confirmação para enviar e receber e-mail de teste antes do piloto. Sem SMTP próprio confirmado, o fluxo por e-mail não está pronto. Não desligue confirmação para contornar falha de entrega.
 7. Cadastre somente os domínios públicos/redirects estritamente necessários. A chave publicável aparece no navegador e não substitui RLS.
@@ -113,14 +117,15 @@ Faça isso em um projeto dedicado ao piloto, sem registros pessoais de produçã
    Use somente os valores publicáveis do projeto certo. Não cadastre senha de banco, SMTP, service role ou tokens de administração. A Vercel injeta as variáveis apenas em novos builds.
 
 4. Revise domínio, variáveis, configuração de Auth/redirect e migrações. **Só publique/deploy para produção após autorização explícita da pessoa responsável.** Não confunda preview com publicação aprovada.
-5. Quando autorizada, publique na Vercel e valide HTTPS, login, confirmação de e-mail, recuperação e rotas SPA. A aplicação usa um fragmento de convite, por exemplo `https://seu-dominio/#convite=<token>`; não compartilhe esse token fora da pessoa convidada.
+5. Quando autorizada, publique na Vercel e valide HTTPS, login, confirmação de e-mail, recuperação e rotas SPA. A aplicação usa um fragmento de convite, por exemplo `https://seu-dominio/#contato=<token>`; não compartilhe esse token fora da pessoa convidada.
 
 O `vercel.json` encaminha caminhos do front-end para a SPA e define cabeçalhos básicos. Não há regra de cache para APIs ou dados do Supabase.
 
 ## Instalação e teste manual nos aparelhos
 
-Faça somente depois de publicar HTTPS, testar SMTP e confirmar consentimento das duas pessoas.
+Faça somente depois de publicar HTTPS, testar SMTP e confirmar consentimento de todos os participantes.
 
+A barra flutuante inferior navega entre Combinados, Histórico, Contatos e Perfil, nessa ordem. Crie combinados na página Combinados; abrir um item mostra a conversa, e a navegação permite voltar a qualquer uma das outras páginas.
 1. No iPhone, abra a URL no Safari → Compartilhar → Adicionar à Tela de Início → abra pelo ícone. No Android, abra no Chrome → menu → Instalar app/Adicionar à tela inicial, conforme o navegador.
 2. Entre em cada aparelho com uma conta própria e confirme cada endereço de e-mail. Pode ser necessário entrar de novo na versão instalada.
 3. Siga a lista completa da especificação: convite, confirmar, recusar, mudar confirmado para “Não consigo”, cancelar, sincronizar, ficar offline/voltar, terceira conta, convite usado e logout.
@@ -129,26 +134,28 @@ Faça somente depois de publicar HTTPS, testar SMTP e confirmar consentimento da
 
 ## Privacidade e exclusão de dados
 
-Cada adulto usa sua própria conta. Dados de perfis, espaços, convites, combinados e mensagens ficam no projeto Supabase do piloto. Os membros devem concordar com o tratamento antes de inserir conteúdo real. Não há botão de autoexclusão nesta versão: para retirar uma pessoa do piloto, interrompa o uso e a pessoa responsável deve apagar o espaço e coordenar a exclusão da conta conforme o pedido. Excluir o espaço apaga convites, membros, combinados e conversas dos dois; isso deve ser explicado a ambos antes.
+Cada adulto usa sua própria conta. Dados de perfis, contatos, convites, combinados e mensagens ficam no projeto Supabase do piloto. Todos os participantes devem concordar com o tratamento antes de inserir conteúdo real. Um contato adicionado posteriormente tem acesso ao histórico anterior após aceitar; informe os participantes antes de adicioná-lo. Não há botão de autoexclusão nesta versão: para retirar uma pessoa do piloto, interrompa o uso e a pessoa responsável deve revisar os combinados e espaços afetados antes de excluir dados ou a conta. Não apague uma conta diretamente enquanto ela ainda for referência de combinados.
 
-Para apagar **um espaço específico** e todo seu conteúdo, depois de obter a autorização apropriada e confirmar o ID correto, use o SQL Editor do projeto:
+Para apagar **um espaço específico** e os combinados e conversas associados, depois de obter a autorização apropriada, avisar todos os participantes e confirmar o ID correto, use o SQL Editor do projeto:
 
 ```sql
 delete from public.spaces where id = '<ID_DO_ESPACO_CONFIRMADO>';
 ```
 
-Para apagar todos os dados de um projeto Supabase dedicado ao piloto, confirme que ele não contém outros espaços; então, no SQL Editor:
+Para apagar todos os dados de um projeto Supabase dedicado ao piloto, confirme que ele não contém outros espaços nem contas fora do piloto; então, no SQL Editor:
 
 ```sql
 delete from public.spaces;
 delete from auth.users;
 ```
 
-As chaves estrangeiras removem os registros dependentes. Isso é irreversível. Se o projeto não for exclusivamente do piloto, não execute a segunda sequência: identifique e remova somente os dados/contas autorizados. Também é possível excluir contas em Authentication → Users, depois de apagar os espaços que referenciam os usuários.
+As chaves estrangeiras removem registros dependentes, mas um combinado criado em outro espaço pode continuar referenciando a pessoa. A exclusão é irreversível. Se o projeto não for exclusivamente do piloto, não execute a segunda sequência; revise os combinados em que a pessoa participa e remova somente dados/contas autorizados.
 
 ## Limitações conhecidas do primeiro piloto
 
 - Conversa de texto limitada a 500 caracteres por mensagem; sem edição/exclusão de mensagens, anexos, indicador de digitação, confirmação de leitura, funcionamento offline ou garantia de entrega/execução.
+- Contatos são encontrados por e-mail exato ou link; busca por telefone e verificação por SMS ainda não estão implementadas.
+- Cada pessoa responde individualmente. Quem cria o combinado é a única pessoa que pode adicionar novos participantes depois; o participante precisa aceitar antes de ver o histórico anterior.
 - Atualizações em tempo real só enquanto o app estiver aberto e conectado; não há push.
 - Consulta automática a cada 30 segundos apenas enquanto a tela estiver visível; Atualizar busca o estado confirmado pelo servidor.
 - O histórico apresenta até os 100 combinados mais recentes.
@@ -159,7 +166,7 @@ As chaves estrangeiras removem os registros dependentes. Isso é irreversível. 
 
 ## Piloto real: lista de prontidão
 
-- [ ] Consentimento explícito das duas pessoas e acordo sobre retirada/exclusão.
+- [ ] Consentimento explícito de todos os participantes e acordo sobre retirada/exclusão.
 - [ ] Projeto Supabase correto, migração revisada/aplicada e RLS testada.
 - [ ] E-mail/senha, confirmação e recuperação entregues por SMTP próprio.
 - [ ] Variáveis públicas da Vercel revisadas; nenhum segredo publicado no cliente.

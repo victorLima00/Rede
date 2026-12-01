@@ -2,15 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import type { Session } from '@supabase/supabase-js'
 import { CommitmentConversation } from './components/CommitmentConversation'
+import { ProfileSettings } from './components/ProfileSettings'
 import {
+  acceptContactInvite,
   acceptInvite,
+  addCommitmentParticipants,
+  createContactInvite,
   createCommitment,
-  createInvite,
   createSpace,
   loadDashboard,
   manageCommitment,
+  requestContactByEmail,
+  respondToContactRequest,
   respondToCommitment,
   searchCommitments,
+  touchMyPresence,
 } from './lib/api'
 import {
   characterLength,
@@ -22,7 +28,10 @@ import {
   type Commitment,
   type CommitmentMessage,
   type CommitmentSearchResult,
+  type Contact,
+  type ContactRequest,
   type Space,
+  type UserProfile,
 } from './lib/domain'
 import { friendlyError, supabase, supabaseConfigured } from './lib/supabase'
 
@@ -34,17 +43,28 @@ function inviteFromUrl(): string | null {
   return token && /^[0-9a-f]{64}$/.test(token) ? token : null
 }
 
+function contactInviteFromUrl(): string | null {
+  const fragment = window.location.hash.slice(1)
+  const token = new URLSearchParams(fragment).get('contato')
+  return token && /^[0-9a-f]{64}$/.test(token) ? token : null
+}
+
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [authReady, setAuthReady] = useState(!supabaseConfigured)
   const [recoveryMode, setRecoveryMode] = useState(false)
   const [space, setSpace] = useState<Space | null>(null)
+  const [profile, setProfile] = useState<UserProfile | null>(null)
+  const [activePage, setActivePage] = useState<'contacts' | 'commitments' | 'history' | 'profile'>('commitments')
+  const [contacts, setContacts] = useState<Contact[]>([])
+  const [contactRequests, setContactRequests] = useState<ContactRequest[]>([])
   const [commitments, setCommitments] = useState<Commitment[]>([])
   const [latestMessages, setLatestMessages] = useState<CommitmentMessage[]>([])
   const [searchText, setSearchText] = useState('')
   const [participantSearch, setParticipantSearch] = useState('')
   const [createdFrom, setCreatedFrom] = useState('')
   const [createdTo, setCreatedTo] = useState('')
+  const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false)
   const [searchResults, setSearchResults] = useState<CommitmentSearchResult[] | null>(null)
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState('')
@@ -54,14 +74,17 @@ function App() {
   const [notice, setNotice] = useState('')
   const [online, setOnline] = useState(navigator.onLine)
   const [inviteToken, setInviteToken] = useState<string | null>(inviteFromUrl)
+  const [contactInviteToken, setContactInviteToken] = useState<string | null>(contactInviteFromUrl)
   const [inviteUrl, setInviteUrl] = useState('')
   const [inviteBusy, setInviteBusy] = useState(false)
+  const [contactEmail, setContactEmail] = useState('')
   const [actionBusy, setActionBusy] = useState<string | null>(null)
   const [showCreateSpace, setShowCreateSpace] = useState(false)
   const [showCommitmentForm, setShowCommitmentForm] = useState(false)
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [openCommitmentId, setOpenCommitmentId] = useState<string | null>(null)
   const [dashboardRealtimeConnected, setDashboardRealtimeConnected] = useState(false)
+  const [presenceError, setPresenceError] = useState('')
+  const [pageVisible, setPageVisible] = useState(document.visibilityState === 'visible')
   const [conversationRefreshKey, setConversationRefreshKey] = useState(0)
   const refreshInFlight = useRef(false)
   const searchRequestRef = useRef(0)
@@ -88,12 +111,18 @@ function App() {
       if (event === 'PASSWORD_RECOVERY') setRecoveryMode(true)
       if (!nextSession) {
         setSpace(null)
+        setProfile(null)
+        setActivePage('commitments')
+        setPresenceError('')
+        setContacts([])
+        setContactRequests([])
         setCommitments([])
         setLatestMessages([])
         setSearchText('')
         setParticipantSearch('')
         setCreatedFrom('')
         setCreatedTo('')
+        setAdvancedFiltersOpen(false)
         setSearchResults(null)
         setLastUpdated(null)
         setOpenCommitmentId(null)
@@ -120,6 +149,9 @@ function App() {
     try {
       const data = await loadDashboard(userId)
       setSpace(data.space)
+      setProfile(data.profile)
+      setContacts(data.contacts ?? [])
+      setContactRequests(data.contactRequests ?? [])
       setCommitments(data.commitments)
       setLatestMessages(data.latestMessages ?? [])
       setLastUpdated(new Date())
@@ -155,16 +187,75 @@ function App() {
   }, [userId, refresh])
 
   useEffect(() => {
+    if (!userId) return
+    let cancelled = false
+    const heartbeat = async () => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return
+      try {
+        await touchMyPresence()
+        if (!cancelled) setPresenceError('')
+      } catch (caught) {
+        if (!cancelled) setPresenceError(friendlyError(caught))
+      }
+    }
+    const handleVisibility = () => {
+      const visible = document.visibilityState === 'visible'
+      setPageVisible(visible)
+      if (visible) void heartbeat()
+    }
+    const handleOnline = () => void heartbeat()
+    void heartbeat()
+    const timer = window.setInterval(() => void heartbeat(), 30_000)
+    document.addEventListener('visibilitychange', handleVisibility)
+    window.addEventListener('online', handleOnline)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', handleVisibility)
+      window.removeEventListener('online', handleOnline)
+    }
+  }, [userId])
+
+  useEffect(() => {
     const db = supabase
     if (!db || !userId || !space?.id) return
     const removeChannel = db.removeChannel.bind(db)
     const channel = db
-      .channel(`space-inbox-${space.id}`)
+      .channel(`user-inbox-${userId}`)
       .on('postgres_changes', {
         event: '*',
         schema: 'public',
         table: 'commitments',
-        filter: `space_id=eq.${space.id}`,
+      }, () => {
+        void refreshQuietly()
+        setConversationRefreshKey((key) => key + 1)
+      })
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'contacts',
+      }, () => {
+        void refreshQuietly()
+      })
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'profiles',
+      }, () => {
+        void refreshQuietly()
+      })
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'profile_details',
+      }, () => {
+        void refreshQuietly()
+      })
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'commitment_participants',
+        filter: `user_id=eq.${userId}`,
       }, () => {
         void refreshQuietly()
         setConversationRefreshKey((key) => key + 1)
@@ -180,18 +271,25 @@ function App() {
   }, [space?.id, userId, refreshQuietly])
 
   const memberNames = useMemo(
-    () => new Map((space?.members ?? []).map((member) => [member.user_id, member.display_name])),
-    [space?.members],
+    () => new Map([
+      ...(space?.members ?? []).map((member) => [member.user_id, member.display_name] as const),
+      ...commitments.flatMap((item) => (item.participants ?? []).map((participant) => [participant.user_id, participant.display_name] as const)),
+      ...(searchResults ?? []).flatMap((item) => (item.participants ?? []).map((participant) => [participant.user_id, participant.display_name] as const)),
+    ]),
+    [commitments, searchResults, space?.members],
   )
   const participantOptions = useMemo(() => {
-    const participantIds = new Set(commitments.flatMap((item) => [item.creator_id, item.recipient_id]))
-    return (space?.members ?? []).filter((member) => participantIds.has(member.user_id))
-  }, [commitments, space?.members])
+    return (space?.members ?? []).filter((member) => member.user_id !== userId)
+  }, [space?.members, userId])
   const selectedPersonId = participantOptions.find(
     (member) => member.display_name.toLocaleLowerCase('pt-BR') === participantSearch.trim().toLocaleLowerCase('pt-BR'),
   )?.user_id ?? null
   const trimmedSearchText = searchText.trim()
   const hasSearchFilters = Boolean(trimmedSearchText || selectedPersonId || createdFrom || createdTo)
+  const advancedFilterCount = Number(Boolean(participantSearch.trim())) + Number(Boolean(createdFrom)) + Number(Boolean(createdTo))
+  const searchResultsForPage = (searchResults ?? []).filter(
+    (item) => activePage !== 'history' || ['completed', 'cancelled'].includes(item.status),
+  )
   const createdDateRangeError = createdFrom && createdTo && createdFrom > createdTo
     ? 'A data inicial precisa ser anterior ou igual à data final.'
     : ''
@@ -335,7 +433,7 @@ function App() {
     try {
       await createSpace(name)
       setShowCreateSpace(false)
-      setNotice('Espaço criado. Convide a outra pessoa para começar.')
+      setNotice('Espaço pessoal criado. Agora você pode adicionar contatos.')
       await refresh()
     } catch (caught) {
       setError(friendlyError(caught))
@@ -346,10 +444,10 @@ function App() {
     setError('')
     setInviteBusy(true)
     try {
-      const token = await createInvite()
-      const url = `${window.location.origin}/#convite=${token}`
+      const token = await createContactInvite()
+      const url = `${window.location.origin}/#contato=${token}`
       setInviteUrl(url)
-      setNotice('Convite válido por 48 horas. Envie o link somente à pessoa convidada.')
+      setNotice('Link para adicionar contato válido por 48 horas.')
     } catch (caught) {
       setError(friendlyError(caught))
     } finally {
@@ -372,7 +470,7 @@ function App() {
       return
     }
     try {
-      await navigator.share({ title: 'Convite para o espaço Rede', url: inviteUrl })
+      await navigator.share({ title: 'Adicionar contato na Rede', url: inviteUrl })
     } catch (caught) {
       if (caught instanceof Error && caught.name === 'AbortError') return
       setError('Não foi possível abrir o compartilhamento do aparelho.')
@@ -380,15 +478,56 @@ function App() {
   }
 
   async function acceptCurrentInvite() {
-    if (!inviteToken) return
+    if (!inviteToken && !contactInviteToken) return
     setError('')
     setInviteBusy(true)
     try {
-      await acceptInvite(inviteToken)
+      if (contactInviteToken) await acceptContactInvite(contactInviteToken)
+      else if (inviteToken) await acceptInvite(inviteToken)
       setInviteToken(null)
+      setContactInviteToken(null)
       setInviteUrl('')
       window.history.replaceState(null, '', window.location.pathname + window.location.search)
-      setNotice('Você entrou no espaço. Os combinados estarão disponíveis após atualizar.')
+      setNotice('Contato adicionado. Seus combinados estarão disponíveis após atualizar.')
+      await refresh()
+    } catch (caught) {
+      setError(friendlyError(caught))
+    } finally {
+      setInviteBusy(false)
+    }
+  }
+
+  async function sendContactRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const email = contactEmail.trim()
+    if (!email) {
+      setError('Informe o e-mail da conta que deseja adicionar.')
+      return
+    }
+    setError('')
+    setInviteBusy(true)
+    try {
+      const result = await requestContactByEmail(email)
+      setContactEmail('')
+      setNotice(result.status === 'accepted'
+        ? `${result.displayName} já está nos seus contatos.`
+        : result.status === 'incoming'
+          ? `${result.displayName} já enviou um pedido. Aceite-o na lista de pedidos recebidos.`
+          : `Pedido enviado para ${result.displayName}. Aguarde o aceite.`)
+      await refresh()
+    } catch (caught) {
+      setError(friendlyError(caught))
+    } finally {
+      setInviteBusy(false)
+    }
+  }
+
+  async function resolveContactRequest(contact: ContactRequest, accept: boolean) {
+    setError('')
+    setInviteBusy(true)
+    try {
+      await respondToContactRequest(contact.user_id, accept)
+      setNotice(accept ? `${contact.display_name} foi adicionado aos seus contatos.` : 'Pedido de contato recusado.')
       await refresh()
     } catch (caught) {
       setError(friendlyError(caught))
@@ -409,15 +548,15 @@ function App() {
       setError(validation)
       return
     }
-    const recipientId = String(formData.get('recipientId') ?? '')
-    if (!recipientId || recipientId === session.user.id) {
-      setError('Escolha a outra pessoa do espaço.')
+    const recipientIds = formData.getAll('recipientIds').map(String)
+    if (recipientIds.length === 0 || recipientIds.some((id) => !contacts.some((contact) => contact.user_id === id))) {
+      setError('Escolha pelo menos um contato aceito.')
       return
     }
     setError('')
     setActionBusy('create')
     try {
-      const commitmentId = await createCommitment(space.id, recipientId, body, dueAt)
+      const commitmentId = await createCommitment(space.id, recipientIds, body, dueAt)
       setShowCommitmentForm(false)
       setNotice('Combinado enviado. A conversa está pronta.')
       if (await refresh()) setOpenCommitmentId(commitmentId)
@@ -444,6 +583,14 @@ function App() {
     } finally {
       setActionBusy(null)
     }
+  }
+
+  function openSearchResult(commitment: Commitment) {
+    setCommitments((current) => [
+      commitment,
+      ...current.filter((item) => item.id !== commitment.id),
+    ].slice(0, 100))
+    setOpenCommitmentId(commitment.id)
   }
 
   if (!supabaseConfigured || !supabase) {
@@ -479,7 +626,8 @@ function App() {
   if (!session) {
     return (
       <AuthScreen
-        inviteToken={inviteToken}
+        inviteToken={inviteToken ?? contactInviteToken}
+        contactInvite={Boolean(contactInviteToken)}
         error={error}
         notice={notice}
         onSubmit={handleAuth}
@@ -488,14 +636,42 @@ function App() {
     )
   }
 
-  const needsResponse = commitments.filter((item) => item.recipient_id === session.user.id && item.status === 'pending')
+  const needsResponse = commitments.filter((item) => {
+    const mine = item.participants?.find((participant) => participant.user_id === session.user.id)
+    return mine?.access_status === 'invited'
+      || (mine?.role === 'recipient' && mine.access_status === 'active' && mine.response_status === 'pending')
+  })
   const needsResponseIds = new Set(needsResponse.map((item) => item.id))
   const active = commitments.filter(
     (item) => ['pending', 'confirmed', 'declined'].includes(item.status) && !needsResponseIds.has(item.id),
   )
   const history = commitments.filter((item) => ['completed', 'cancelled'].includes(item.status))
+  const incomingContactRequestCount = contactRequests.filter((request) => request.direction === 'incoming').length
   const latestMessageByCommitment = new Map(latestMessages.map((message) => [message.commitment_id, message]))
   const openCommitment = commitments.find((item) => item.id === openCommitmentId) ?? null
+  const conversationView = openCommitmentId && openCommitment ? (
+    <CommitmentConversation
+      key={openCommitment.id}
+      commitment={openCommitment}
+      currentUserId={session.user.id}
+      memberNames={memberNames}
+      contacts={contacts}
+      busy={actionBusy === openCommitment.id}
+      realtimeConnected={dashboardRealtimeConnected}
+      refreshKey={conversationRefreshKey}
+      onBack={() => setOpenCommitmentId(null)}
+      onAction={(action) => commitmentAction(openCommitment, action)}
+      onRefresh={refreshQuietly}
+    />
+  ) : openCommitmentId ? (
+    <section className="panel conversation-loading" role="status">Carregando combinado…</section>
+  ) : null
+  const pageTitle = {
+    contacts: 'Contatos',
+    commitments: 'Combinados',
+    history: 'Histórico',
+    profile: 'Meu perfil',
+  }[activePage]
 
   return (
     <main className="app-shell">
@@ -506,28 +682,60 @@ function App() {
           <button className="button button-quiet" onClick={signOut} type="button">Sair</button>
         </div>
       </header>
-      <div className="app-content">
+      <div className="app-content" data-page={activePage}>
         <div className="welcome-row">
           <div>
-            <p className="eyebrow">UM ESPAÇO PARA DOIS</p>
-            <h1>{space?.name ?? 'Comece seu espaço'}</h1>
+            <p className="eyebrow">SUA REDE</p>
+            <h1>{pageTitle}</h1>
           </div>
-          <button className="button button-quiet refresh-button" type="button" onClick={() => void refresh()} disabled={loadingData}>
-            {loadingData ? 'Atualizando…' : 'Atualizar'}
-          </button>
+          <div className="page-actions">
+            {activePage === 'commitments' && !openCommitmentId && contacts.length > 0 && (
+              <button
+                className="button button-primary"
+                type="button"
+                onClick={() => setShowCommitmentForm((shown) => !shown)}
+              >
+                {showCommitmentForm ? 'Fechar' : 'Novo combinado'}
+              </button>
+            )}
+            <button className="button button-quiet refresh-button" type="button" onClick={() => void refresh()} disabled={loadingData}>
+              {loadingData ? 'Atualizando…' : 'Atualizar'}
+            </button>
+          </div>
         </div>
         {!online && <div className="offline-banner" role="status">Sem conexão. Os dados podem estar desatualizados. Reconecte-se para fazer alterações.</div>}
         <Messages error={error} notice={notice} />
+        {activePage === 'profile' ? (
+          profile ? (
+            <ProfileSettings
+              profile={profile}
+              email={session.user.email ?? ''}
+              isOnline={online && pageVisible && !presenceError}
+              online={online}
+              presenceError={presenceError}
+              onSaved={refresh}
+            />
+          ) : (
+            <section className="panel conversation-loading" aria-label="Perfil indisponível">
+              {loadingData ? 'Carregando perfil…' : 'Não foi possível carregar o perfil.'}
+              <button className="button button-quiet" type="button" onClick={() => void refresh()} disabled={loadingData}>
+                Tentar novamente
+              </button>
+            </section>
+          )
+        ) : (
+          <>
         {lastUpdated && <p className="sync-label">Última atualização: {lastUpdated.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p>}
 
-        {inviteToken && (
+        {(inviteToken || contactInviteToken) && (
           <section className="panel invite-panel" aria-labelledby="invite-title">
             <p className="eyebrow">CONVITE RECEBIDO</p>
-            <h2 id="invite-title">Entrar neste espaço?</h2>
-            <p>O convite será usado somente quando você confirmar abaixo. Ao entrar, sua conta ficará vinculada a um único espaço.</p>
-            {space && <p className="message message-error" role="alert">Sua conta já está vinculada a um espaço. O convite não foi aceito.</p>}
-            <button className="button button-primary" type="button" onClick={() => void acceptCurrentInvite()} disabled={inviteBusy || !online || Boolean(space)}>
-              {inviteBusy ? 'Verificando convite…' : 'Entrar neste espaço'}
+            <h2 id="invite-title">{contactInviteToken ? 'Adicionar aos seus contatos?' : 'Aceitar convite?'}</h2>
+            <p>{contactInviteToken
+              ? 'Ao confirmar, vocês poderão enviar combinados um ao outro.'
+              : 'Ao confirmar, você adicionará a pessoa aos seus contatos.'}</p>
+            <button className="button button-primary" type="button" onClick={() => void acceptCurrentInvite()} disabled={inviteBusy || !online}>
+              {inviteBusy ? 'Verificando convite…' : 'Aceitar convite'}
             </button>
           </section>
         )}
@@ -536,9 +744,9 @@ function App() {
           <section className="panel onboarding-panel">
             {showCreateSpace ? (
               <>
-                <h2>Crie o espaço compartilhado</h2>
+                <h2>Prepare sua conta</h2>
                 <form onSubmit={(event) => void createNewSpace(event)}>
-                  <label>Nome do espaço<input name="spaceName" defaultValue="Nosso espaço" maxLength={80} required /></label>
+                  <label>Nome do espaço pessoal<input name="spaceName" defaultValue="Meu espaço" maxLength={40} required /></label>
                   <div className="button-row">
                     <button className="button button-primary" type="submit" disabled={!online}>Criar espaço</button>
                     <button className="button button-quiet" type="button" onClick={() => setShowCreateSpace(false)}>Voltar</button>
@@ -547,9 +755,9 @@ function App() {
               </>
             ) : (
               <>
-                <h2>Seu espaço ainda não existe</h2>
-                <p>Uma pessoa cria o espaço e convida a outra. Cada pessoa entra com sua própria conta.</p>
-                <button className="button button-primary" type="button" onClick={() => setShowCreateSpace(true)}>Criar espaço</button>
+                <h2>Seu espaço pessoal ainda não existe</h2>
+                <p>Prepare seu espaço para criar combinados com seus contatos.</p>
+                <button className="button button-primary" type="button" onClick={() => setShowCreateSpace(true)}>Criar espaço pessoal</button>
               </>
             )}
           </section>
@@ -557,55 +765,106 @@ function App() {
 
         {space && (
           <>
-            <section className="panel members-panel">
-              <div>
-                <p className="eyebrow">PESSOAS NO ESPAÇO</p>
-                <p className="member-list">{space.members.map((member) => member.display_name).join(' · ')}</p>
+            {activePage === 'contacts' && (
+            <section className="panel contacts-panel">
+              <div className="contacts-heading">
+                <div>
+                  <p className="eyebrow">SUA REDE</p>
+                  <h2>Contatos ({contacts.length})</h2>
+                </div>
               </div>
-              {space.members.length < 2 && (
-                <div className="invite-actions">
-                  <p>Aguardando a outra pessoa. Combinados ficam desabilitados até ela entrar.</p>
-                  <button className="button button-secondary" type="button" onClick={() => void generateInvite()} disabled={inviteBusy || !online}>
-                    {inviteBusy ? 'Gerando convite…' : inviteUrl ? 'Gerar novo convite' : 'Criar convite'}
-                  </button>
-                  {inviteUrl && (
-                    <div className="share-link">
-                      <label htmlFor="invite-link">Link de uso único (48 horas)</label>
-                      <input id="invite-link" value={inviteUrl} readOnly onFocus={(event) => event.currentTarget.select()} />
-                      <div className="button-row">
-                        <button className="button button-quiet" type="button" onClick={() => void copyInvite()}>Copiar link</button>
-                        <button className="button button-quiet" type="button" onClick={() => void shareInvite()}>Compartilhar</button>
-                      </div>
+              {contacts.length ? (
+                <div className="contact-list" aria-label="Contatos aceitos">
+                  {contacts.map((contact) => (
+                    <article className="contact-card" key={contact.user_id}>
+                      <span className="preview-avatar" aria-hidden="true">
+                        {contact.display_name.slice(0, 1).toLocaleUpperCase('pt-BR')}
+                      </span>
+                      <span className="contact-card-details">
+                        <span className="contact-card-name">
+                          <strong>{contact.display_name}</strong>
+                          <span className={`presence-label${contact.is_online ? ' is-online' : ''}`}>
+                            <span className="presence-indicator" aria-hidden="true" />
+                            {contact.is_online ? 'Online' : 'Offline'}
+                          </span>
+                        </span>
+                        {contact.description && <span className="contact-description">{contact.description}</span>}
+                      </span>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p className="empty-copy">Adicione um contato para começar a criar combinados.</p>
+              )}
+              <form className="contact-search-form" onSubmit={(event) => void sendContactRequest(event)}>
+                <label htmlFor="contact-email">Adicionar contato pelo e-mail
+                  <input
+                    id="contact-email"
+                    type="email"
+                    value={contactEmail}
+                    onChange={(event) => setContactEmail(event.currentTarget.value)}
+                    placeholder="pessoa@exemplo.com"
+                    required
+                  />
+                </label>
+                <button className="button button-secondary" type="submit" disabled={!online || inviteBusy}>
+                  {inviteBusy ? 'Enviando…' : 'Enviar pedido'}
+                </button>
+              </form>
+              {contactRequests.length > 0 && (
+                <div className="contact-requests">
+                  <h3>Pedidos de contato</h3>
+                  {contactRequests.map((request) => (
+                    <div className="contact-request-row" key={request.user_id}>
+                      <span>
+                        <strong>{request.display_name}</strong>
+                        <small>{request.direction === 'incoming' ? 'Quer adicionar você' : 'Aguardando resposta'}</small>
+                      </span>
+                      {request.direction === 'incoming' && (
+                        <span className="button-row">
+                          <button className="button button-primary" type="button" onClick={() => void resolveContactRequest(request, true)} disabled={inviteBusy}>Aceitar</button>
+                          <button className="button button-quiet" type="button" onClick={() => void resolveContactRequest(request, false)} disabled={inviteBusy}>Recusar</button>
+                        </span>
+                      )}
                     </div>
-                  )}
+                  ))}
                 </div>
               )}
-              {space.members.length === 2 && (
-                <button className="button button-primary" type="button" onClick={() => {
-                  setOpenCommitmentId(null)
-                  setShowCommitmentForm((shown) => !shown)
-                }} disabled={!online}>
-                  {showCommitmentForm ? 'Fechar' : 'Novo combinado'}
+              <div className="contact-link-actions">
+                <button className="button button-quiet" type="button" onClick={() => void generateInvite()} disabled={inviteBusy || !online}>
+                  {inviteBusy ? 'Gerando link…' : inviteUrl ? 'Gerar novo link' : 'Convidar por link'}
                 </button>
-              )}
+                {inviteUrl && (
+                  <div className="share-link">
+                    <label htmlFor="invite-link">Link de uso único (48 horas)</label>
+                    <input id="invite-link" value={inviteUrl} readOnly onFocus={(event) => event.currentTarget.select()} />
+                    <div className="button-row">
+                      <button className="button button-quiet" type="button" onClick={() => void copyInvite()}>Copiar link</button>
+                      <button className="button button-quiet" type="button" onClick={() => void shareInvite()}>Compartilhar</button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </section>
+            )}
 
-            {showCommitmentForm && space.members.length === 2 && (
+            {activePage === 'commitments' && showCommitmentForm && contacts.length > 0 && (
               <section className="panel form-panel">
                 <h2>Novo combinado</h2>
                 <form onSubmit={(event) => void createNewCommitment(event)}>
                   <label>O que você precisa combinar?
-                    <textarea name="body" minLength={1} maxLength={400} rows={3} placeholder="Ex.: Você consegue receber a encomenda amanhã?" required />
+                    <textarea name="body" minLength={1} maxLength={200} rows={3} placeholder="Ex.: Você consegue receber a encomenda amanhã?" required />
                   </label>
                   <p className="field-hint">Até 200 caracteres. O texto não poderá ser editado depois.</p>
-                  <label>Para quem?
-                    <select name="recipientId" defaultValue="" required>
-                      <option value="" disabled>Escolha a outra pessoa</option>
-                      {space.members.filter((member) => member.user_id !== session.user.id).map((member) => (
-                        <option key={member.user_id} value={member.user_id}>{member.display_name}</option>
-                      ))}
-                    </select>
-                  </label>
+                  <fieldset className="recipient-options">
+                    <legend>Para quem? Selecione uma ou mais pessoas</legend>
+                    {contacts.map((contact) => (
+                      <label key={contact.user_id}>
+                        <input type="checkbox" name="recipientIds" value={contact.user_id} />
+                        {contact.display_name}
+                      </label>
+                    ))}
+                  </fieldset>
                   <label>Prazo (opcional)<input name="dueAt" type="datetime-local" /></label>
                   <p className="field-hint">O horário será interpretado no fuso deste aparelho.</p>
                   <button className="button button-primary" type="submit" disabled={!online || actionBusy === 'create'}>
@@ -621,6 +880,7 @@ function App() {
                 commitment={openCommitment}
                 currentUserId={session.user.id}
                 memberNames={memberNames}
+                contacts={contacts}
                 busy={actionBusy === openCommitment.id}
                 realtimeConnected={dashboardRealtimeConnected}
                 refreshKey={conversationRefreshKey}
@@ -633,7 +893,7 @@ function App() {
             ) : (
               <>
                 <section className="panel search-panel" role="search" aria-label="Buscar combinados">
-                  <div className="search-fields">
+                  <div className="search-primary-row">
                     <label className="search-content-field" htmlFor="commitment-search">
                       Buscar no combinado ou nas mensagens
                       <input
@@ -644,6 +904,20 @@ function App() {
                         placeholder="Digite um conteúdo da conversa"
                       />
                     </label>
+                    <button
+                      className="button button-quiet search-filter-toggle"
+                      type="button"
+                      aria-expanded={advancedFiltersOpen}
+                      aria-controls="advanced-search-filters"
+                      onClick={() => setAdvancedFiltersOpen((open) => !open)}
+                    >
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                        <path d="M4 7h16M7 12h10m-7 5h4" />
+                      </svg>
+                      Filtros{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ''}
+                    </button>
+                  </div>
+                  <div id="advanced-search-filters" className="search-advanced-filters" hidden={!advancedFiltersOpen}>
                     <label htmlFor="participant-search">
                       Pessoa participante
                       <input
@@ -669,7 +943,7 @@ function App() {
                     <button
                       className="button button-quiet search-clear"
                       type="button"
-                      disabled={!searchText && !participantSearch && !createdFrom && !createdTo}
+                      disabled={!searchText.trim() && !participantSearch.trim() && !createdFrom && !createdTo}
                       onClick={() => {
                         setSearchText('')
                         setParticipantSearch('')
@@ -680,37 +954,49 @@ function App() {
                       Limpar filtros
                     </button>
                   </div>
-                  <p className="field-hint">A busca inclui pedidos e mensagens. O intervalo usa a data de criação do combinado.</p>
+                  <p className="field-hint">
+                    A busca inclui o combinado e as mensagens. {activePage === 'history' ? 'No histórico, mostra apenas combinados concluídos ou cancelados. ' : ''}
+                    O intervalo usa a data de criação.
+                  </p>
                   {participantSearch.trim() && !selectedPersonId && (
                     <p className="field-hint">Selecione uma pessoa sugerida para filtrar por participante.</p>
                   )}
                   {searchError && <p className="message message-error" role="alert">{searchError}</p>}
                 </section>
 
-                {hasSearchFilters ? (
+                {hasSearchFilters && (activePage === 'commitments' || activePage === 'history') ? (
                   <section className="list-section search-results" aria-labelledby="search-results-title">
                     <div className="section-heading">
-                      <div><p className="eyebrow">PEDIDOS E CONVERSAS</p><h2 id="search-results-title">Resultados da busca</h2></div>
-                      <span className="count">{searchResults?.length ?? 0}</span>
+                      <div>
+                        <p className="eyebrow">{activePage === 'history' ? 'COMBINADOS FINALIZADOS' : 'PEDIDOS E CONVERSAS'}</p>
+                        <h2 id="search-results-title">{activePage === 'history' ? 'Resultados do histórico' : 'Resultados da busca'}</h2>
+                      </div>
+                      <span className="count">{searchLoading ? 0 : searchResultsForPage.length}</span>
                     </div>
                     {searchLoading ? (
                       <p className="empty-copy" role="status">Buscando combinados…</p>
-                    ) : searchError ? null : searchResults?.length ? (
+                    ) : searchError ? null : searchResultsForPage.length ? (
                       <>
-                        {searchResults.map((item) => (
+                        {searchResultsForPage.map((item) => (
                           <CommitmentPreview
                             key={item.id}
                             item={item}
                             currentUserId={session.user.id}
                             memberNames={memberNames}
                             latestMessage={item.matchedMessage ?? item.latestMessage ?? undefined}
-                            onOpen={() => setOpenCommitmentId(item.id)}
+                            onOpen={() => openSearchResult(item)}
                           />
                         ))}
-                        {searchResults.length >= 1000 && <p className="field-hint">Mostrando até 1.000 resultados. Refine os filtros para localizar outros combinados.</p>}
                       </>
                     ) : (
-                      <p className="empty-copy">Nenhum combinado encontrado com esses filtros.</p>
+                      <p className="empty-copy">
+                        {activePage === 'history'
+                          ? 'Nenhum combinado finalizado ou cancelado encontrado com esses filtros.'
+                          : 'Nenhum combinado encontrado com esses filtros.'}
+                      </p>
+                    )}
+                    {!searchLoading && (searchResults?.length ?? 0) >= 1000 && (
+                      <p className="field-hint">A busca considera até 1.000 resultados mais recentes. Refine os filtros para localizar outros combinados.</p>
                     )}
                   </section>
                 ) : (
@@ -759,11 +1045,11 @@ function App() {
                 </section>
 
                 <section className="list-section history-section">
-                  <button className="history-toggle" type="button" onClick={() => setHistoryOpen((open) => !open)} aria-expanded={historyOpen}>
-                    <span><span className="eyebrow">FINALIZADOS</span><strong>Histórico ({history.length})</strong></span>
-                    <span aria-hidden="true">{historyOpen ? '−' : '+'}</span>
-                  </button>
-                  {historyOpen && (history.length === 0
+                  <div className="section-heading">
+                    <div><p className="eyebrow">FINALIZADOS</p><h2>Histórico</h2></div>
+                    <span className="count">{history.length}</span>
+                  </div>
+                  {history.length === 0
                     ? <p className="empty-copy">O histórico está vazio.</p>
                     : history.map((item) => (
                       <CommitmentPreview
@@ -774,13 +1060,15 @@ function App() {
                         latestMessage={latestMessageByCommitment.get(item.id)}
                         onOpen={() => setOpenCommitmentId(item.id)}
                       />
-                    )))}
+                    ))}
                   {commitments.length >= 100 && <p className="field-hint">Mostrando os 100 combinados mais recentes.</p>}
                 </section>
                   </>
                 )}
               </>
             )}
+          </>
+        )}
           </>
         )}
 
@@ -791,16 +1079,39 @@ function App() {
               <h3>Instalar no celular</h3>
               <p><strong>iPhone:</strong> abra este endereço no Safari, toque em Compartilhar → Adicionar à Tela de Início e abra pelo novo ícone.</p>
               <p><strong>Android:</strong> abra no Chrome e use Instalar app ou Adicionar à tela inicial, conforme o menu apresentado.</p>
-              <p>É necessário estar conectado à internet para consultar e alterar combinados. As mensagens da conversa são visíveis às duas pessoas e não podem ser editadas. As atualizações ao vivo dependem do app aberto e conectado; não há notificações com o app fechado. Este app não é para urgências.</p>
+              <p>É necessário estar conectado à internet para consultar e alterar combinados. As mensagens são visíveis aos participantes ativos; pessoas adicionadas depois precisam aceitar o convite antes de acessar o histórico. As mensagens não podem ser editadas. As atualizações ao vivo dependem do app aberto e conectado; não há notificações com o app fechado. Este app não é para urgências.</p>
               <h3>Privacidade no piloto</h3>
-              <p>Use apenas combinados cotidianos, não urgentes e de baixo risco. Não inclua informações de saúde ou outros dados sensíveis. Antes de usar dados reais, ambas as pessoas devem concordar com este teste. Cada pessoa pode sair pelo botão Sair; para excluir os dados e as contas do piloto, a pessoa responsável pelo projeto deve seguir “Exclusão de dados” no README e remover as contas em Supabase Auth.</p>
+              <p>Use apenas combinados cotidianos, não urgentes e de baixo risco. Não inclua informações de saúde ou outros dados sensíveis. Cada contato precisa aceitar o pedido e cada participante aceita explicitamente o combinado. Quem cria um combinado pode adicionar contatos depois; quem aceita vê também as mensagens anteriores. Cada pessoa pode sair pelo botão Sair; para excluir os dados e as contas do piloto, a pessoa responsável pelo projeto deve seguir “Exclusão de dados” no README e remover as contas em Supabase Auth.</p>
               <p>Sem push ou garantia de disponibilidade. A atualização periódica ocorre somente enquanto esta tela estiver visível.</p>
               {import.meta.env.VITE_SUPPORT_CONTACT && <p>Suporte: {import.meta.env.VITE_SUPPORT_CONTACT}</p>}
             </div>
           </details>
         </section>
-        <footer className="site-footer">Rede · piloto experimental para duas pessoas</footer>
+        <footer className="site-footer">Rede · piloto experimental para grupos pequenos</footer>
       </div>
+      <nav className="bottom-nav" aria-label="Navegação principal">
+        {([
+          { page: 'commitments', label: 'Combinados', badge: needsResponse.length },
+          { page: 'history', label: 'Histórico', badge: 0 },
+          { page: 'contacts', label: 'Contatos', badge: incomingContactRequestCount },
+          { page: 'profile', label: 'Perfil', badge: 0 },
+        ] as const).map(({ page, label, badge }) => (
+          <button
+            key={page}
+            className="bottom-nav-item"
+            type="button"
+            onClick={() => {
+              setActivePage(page)
+              setOpenCommitmentId(null)
+            }}
+            aria-current={activePage === page ? 'page' : undefined}
+          >
+            <NavIcon page={page} />
+            <span>{label}</span>
+            {badge > 0 && <span className="bottom-nav-badge">{badge > 99 ? '99+' : badge}</span>}
+          </button>
+        ))}
+      </nav>
       {needRefresh && (
         <div className="update-banner" role="status">
           <span>Há uma atualização do aplicativo. Salve o que estiver preenchendo antes de atualizar.</span>
@@ -813,12 +1124,14 @@ function App() {
 
 function AuthScreen({
   inviteToken,
+  contactInvite,
   error,
   notice,
   onSubmit,
   onClearMessages,
 }: {
   inviteToken: string | null
+  contactInvite: boolean
   error: string
   notice: string
   onSubmit: (event: FormEvent<HTMLFormElement>, mode: AuthMode) => void
@@ -828,7 +1141,11 @@ function AuthScreen({
   return (
     <main className="auth-screen">
       <Brand />
-      {inviteToken && <div className="invite-reminder" role="status">Você recebeu um convite. Entre ou crie sua conta e depois confirme “Entrar neste espaço”.</div>}
+      {inviteToken && <div className="invite-reminder" role="status">
+        {contactInvite
+          ? 'Você recebeu um convite para adicionar um contato. Entre ou crie sua conta e depois aceite o convite.'
+          : 'Você recebeu um convite. Entre ou crie sua conta e depois aceite o convite.'}
+      </div>}
       <section className="panel auth-panel">
         <p className="eyebrow">{mode === 'signup' ? 'UMA CONTA PARA CADA PESSOA' : 'BEM-VINDA(O) DE VOLTA'}</p>
         <h1>{mode === 'signup' ? 'Crie sua conta' : mode === 'reset' ? 'Recuperar senha' : 'Entre na Rede'}</h1>
@@ -864,23 +1181,30 @@ function CommitmentPreview({
   latestMessage: CommitmentMessage | undefined
   onOpen: () => void
 }) {
-  const isRecipient = item.recipient_id === currentUserId
-  const otherMemberId = isRecipient ? item.creator_id : item.recipient_id
+  const participants = (item.participants ?? []).filter((participant) => participant.access_status !== 'declined')
+  const otherParticipants = participants.filter((participant) => participant.user_id !== currentUserId)
+  const otherMemberNames = otherParticipants.map((participant) => participant.display_name)
+  const counterpartLabel = otherMemberNames.length > 2
+    ? `${otherMemberNames.slice(0, 2).join(', ')} +${otherMemberNames.length - 2}`
+    : otherMemberNames.join(', ') || memberNames.get(item.creator_id) || 'Pessoa'
+  const recipientParticipants = participants.filter((participant) => participant.role === 'recipient')
+  const confirmedParticipants = recipientParticipants.filter((participant) => participant.response_status === 'confirmed').length
   const latestMessagePreview = latestMessage
     ? `${latestMessage.sender_id === currentUserId ? 'Você' : memberNames.get(latestMessage.sender_id) ?? 'Pessoa'}: ${latestMessage.body}`
     : null
   return (
     <button className="conversation-preview" type="button" onClick={onOpen} aria-label={`Abrir conversa: ${item.body}`}>
-      <span className="preview-avatar" aria-hidden="true">{(memberNames.get(otherMemberId) ?? 'P').slice(0, 1).toLocaleUpperCase('pt-BR')}</span>
+      <span className="preview-avatar" aria-hidden="true">{(otherMemberNames[0] ?? 'P').slice(0, 1).toLocaleUpperCase('pt-BR')}</span>
       <span className="preview-content">
         <span className="preview-topline">
-          <strong>{memberNames.get(otherMemberId) ?? 'Pessoa'}</strong>
+          <strong>{counterpartLabel}</strong>
           <time dateTime={item.updated_at}>{displayTimestamp(item.updated_at)}</time>
         </span>
         <span className="preview-snippet"><strong>Combinado:</strong> {item.body}</span>
         {latestMessagePreview && <span className="preview-last-message">{latestMessagePreview}</span>}
         <span className="preview-bottomline">
           <span className={`status-pill status-${item.status}`}>{statusLabels[item.status]}</span>
+          {recipientParticipants.length > 1 && <span className="participant-summary">{confirmedParticipants}/{recipientParticipants.length} confirmaram</span>}
           <span>{displayDate(item.due_at)}</span>
         </span>
       </span>
@@ -904,6 +1228,21 @@ function Brand({ compact = false }: { compact?: boolean }) {
       <img src="/rede-icon.svg" alt="" width="44" height="44" />
       <div><span>Rede</span><small>combinados claros</small></div>
     </div>
+  )
+}
+
+function NavIcon({ page }: { page: 'contacts' | 'commitments' | 'history' | 'profile' }) {
+  const paths = {
+    contacts: <><circle cx="9" cy="8" r="3" /><path d="M3.5 19v-1.2a5.5 5.5 0 0 1 11 0V19z" /><path d="M16 5.5a3 3 0 0 1 0 5.8M17 14a5 5 0 0 1 3.5 4.8V19h-4" /></>,
+    commitments: <><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.2-3.1A7.5 7.5 0 1 1 20 11.5Z" /><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01" /></>,
+    history: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.5 2" /></>,
+    profile: <><circle cx="12" cy="8" r="3.5" /><path d="M4.5 20a7.5 7.5 0 0 1 15 0" /></>,
+  }
+
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      {paths[page]}
+    </svg>
   )
 }
 

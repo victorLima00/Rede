@@ -24,6 +24,10 @@ export function friendlyError(error: unknown): string {
   if (message.includes('invalid login credentials') || message.includes('invalid_credentials')) {
     return 'E-mail ou senha inválidos.'
   }
+  if (message.includes('current_password_invalid')) return 'A senha atual está incorreta.'
+  if (message.includes('invalid_profile_name')) return 'O nome do perfil deve ter de 1 a 50 caracteres.'
+  if (message.includes('invalid_profile_description')) return 'A descrição deve ter até 500 caracteres.'
+  if (message.includes('profile_not_found')) return 'Não foi possível encontrar seu perfil. Atualize os dados e tente novamente.'
   if (message.includes('email not confirmed')) {
     return 'Confirme seu e-mail pelo link enviado antes de entrar.'
   }
@@ -35,6 +39,12 @@ export function friendlyError(error: unknown): string {
   }
   if (message.includes('space_full')) return 'Este espaço já tem duas pessoas.'
   if (message.includes('already_in_space')) return 'Sua conta já está vinculada a um espaço.'
+  if (message.includes('contacts_required')) return 'Crie um combinado somente com contatos que já aceitaram seu pedido.'
+  if (message.includes('invalid_recipients')) return 'Selecione pelo menos um contato válido que ainda não participe deste combinado.'
+  if (message.includes('contact_request_not_found')) return 'Este pedido não está mais disponível. Atualize a tela e tente novamente.'
+  if (message.includes('commitment_invite_not_found')) return 'Este convite não está mais disponível. Atualize a conversa.'
+  if (message.includes('invite_self')) return 'Você não pode aceitar seu próprio convite.'
+  if (message.includes('não encontramos uma conta')) return 'Não encontramos uma conta cadastrada com esse e-mail.'
   if (message.includes('invite_expired')) return 'Este convite expirou. Peça um novo convite.'
   if (message.includes('invite_revoked')) return 'Este convite foi cancelado. Peça um novo convite.'
   if (message.includes('invite_used')) return 'Este convite já foi utilizado. Peça um novo convite.'

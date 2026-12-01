@@ -2,10 +2,15 @@ import { supabase } from './supabase'
 import type {
   Commitment,
   CommitmentMessage,
+  CommitmentParticipant,
+  CommitmentParticipantEvent,
   CommitmentSearchResult,
   CommitmentStatusEvent,
+  Contact,
+  ContactRequest,
   Space,
   SpaceMember,
+  UserProfile,
 } from './domain'
 
 interface CommitmentSearchRow extends Commitment {
@@ -24,56 +29,139 @@ function client() {
   return supabase
 }
 
+async function loadParticipants(commitmentIds: string[]): Promise<Map<string, CommitmentParticipant[]>> {
+  if (commitmentIds.length === 0) return new Map()
+  const db = client()
+  const { data, error } = await db
+    .from('commitment_participants')
+    .select('commitment_id,user_id,role,access_status,response_status,added_by,added_at,joined_at')
+    .in('commitment_id', commitmentIds)
+    .order('added_at', { ascending: true })
+  if (error) throw error
+
+  const rows = data ?? []
+  const userIds = [...new Set(rows.map((participant) => participant.user_id))]
+  const { data: profiles, error: profilesError } = userIds.length
+    ? await db.from('profiles').select('user_id,display_name').in('user_id', userIds)
+    : { data: [], error: null }
+  if (profilesError) throw profilesError
+
+  const names = new Map((profiles ?? []).map((profile) => [profile.user_id, profile.display_name]))
+  const result = new Map<string, CommitmentParticipant[]>()
+  for (const row of rows) {
+    const participants = result.get(row.commitment_id) ?? []
+    participants.push({
+      commitment_id: row.commitment_id,
+      user_id: row.user_id,
+      role: row.role,
+      access_status: row.access_status,
+      response_status: row.response_status,
+      added_by: row.added_by,
+      added_at: row.added_at,
+      joined_at: row.joined_at,
+      display_name: names.get(row.user_id) ?? 'Pessoa',
+    })
+    result.set(row.commitment_id, participants)
+  }
+  return result
+}
+
 export async function loadDashboard(userId: string): Promise<{
   space: Space | null
+  profile: UserProfile
+  contacts: Contact[]
+  contactRequests: ContactRequest[]
   commitments: Commitment[]
   latestMessages: CommitmentMessage[]
 }> {
   const db = client()
-  const { data: membership, error: membershipError } = await db
-    .from('space_members')
-    .select('space_id')
-    .eq('user_id', userId)
-    .maybeSingle()
-  if (membershipError) throw membershipError
-  if (!membership) return { space: null, commitments: [], latestMessages: [] }
+  const { data: homeSpaceId, error: homeSpaceError } = await db.rpc('ensure_home_space')
+  if (homeSpaceError) throw homeSpaceError
+  if (typeof homeSpaceId !== 'string') throw new Error('O servidor não retornou o espaço pessoal.')
 
   const { data: spaceRow, error: spaceError } = await db
     .from('spaces')
     .select('id,name,created_by')
-    .eq('id', membership.space_id)
+    .eq('id', homeSpaceId)
     .single()
   if (spaceError) throw spaceError
 
-  const { data: memberships, error: membersError } = await db
-    .from('space_members')
-    .select('user_id,joined_at')
-    .eq('space_id', membership.space_id)
-    .order('joined_at', { ascending: true })
-  if (membersError) throw membersError
+  const { data: relationships, error: relationshipsError } = await db
+    .from('contacts')
+    .select('user_low,user_high,requested_by,status,created_at,responded_at')
+    .order('created_at', { ascending: false })
+  if (relationshipsError) throw relationshipsError
 
-  const memberIds = (memberships ?? []).map((member) => member.user_id)
-  const { data: profiles, error: profilesError } = await db
-    .from('profiles')
-    .select('user_id,display_name')
-    .in('user_id', memberIds)
+  const otherIds = [...new Set((relationships ?? []).map((relationship) =>
+    relationship.user_low === userId ? relationship.user_high : relationship.user_low,
+  ))]
+  const profileIds = [...new Set([userId, ...otherIds])]
+  const { data: profiles, error: profilesError } = profileIds.length
+    ? await db.from('profiles').select('user_id,display_name').in('user_id', profileIds)
+    : { data: [], error: null }
   if (profilesError) throw profilesError
-
   const profileById = new Map((profiles ?? []).map((profile) => [profile.user_id, profile.display_name]))
-  const members: SpaceMember[] = (memberships ?? []).map((member) => ({
-    user_id: member.user_id,
-    joined_at: member.joined_at,
-    display_name: profileById.get(member.user_id) || 'Pessoa',
-  }))
+  const [detailsResult, presenceResult] = await Promise.all([
+    db.from('profile_details').select('user_id,description').in('user_id', profileIds),
+    db.rpc('get_contact_presence', { p_user_ids: profileIds }),
+  ])
+  if (detailsResult.error) throw detailsResult.error
+  if (presenceResult.error) throw presenceResult.error
+  const descriptions = new Map((detailsResult.data ?? []).map((detail) => [detail.user_id, detail.description]))
+  const onlineUserIds = new Set((presenceResult.data ?? [])
+    .filter((presence) => presence.is_online)
+    .map((presence) => presence.user_id))
+  const contacts: Contact[] = (relationships ?? [])
+    .filter((relationship) => relationship.status === 'accepted')
+    .map((relationship) => {
+      const contactId = relationship.user_low === userId ? relationship.user_high : relationship.user_low
+      return {
+        user_id: contactId,
+        display_name: profileById.get(contactId) ?? 'Pessoa',
+        description: descriptions.get(contactId) ?? '',
+        is_online: onlineUserIds.has(contactId),
+        created_at: relationship.responded_at ?? relationship.created_at,
+      }
+    })
+  const contactRequests: ContactRequest[] = (relationships ?? [])
+    .filter((relationship) => relationship.status === 'pending')
+    .map((relationship) => {
+      const contactId = relationship.user_low === userId ? relationship.user_high : relationship.user_low
+      return {
+        user_id: contactId,
+        display_name: profileById.get(contactId) ?? 'Pessoa',
+        direction: relationship.requested_by === userId ? 'outgoing' : 'incoming',
+        created_at: relationship.created_at,
+      }
+    })
+  const members: SpaceMember[] = [
+    { user_id: userId, joined_at: '', display_name: profileById.get(userId) ?? 'Você' },
+    ...contacts.map((contact) => ({
+      user_id: contact.user_id,
+      joined_at: contact.created_at,
+      display_name: contact.display_name,
+    })),
+  ]
 
-  const { data: commitments, error: commitmentsError } = await db
+  const { data: ownParticipantRows, error: participantError } = await db
+    .from('commitment_participants')
+    .select('commitment_id')
+    .eq('user_id', userId)
+    .neq('access_status', 'declined')
+  if (participantError) throw participantError
+  const visibleCommitmentIds = [...new Set((ownParticipantRows ?? []).map((row) => row.commitment_id))]
+
+  const { data: commitments, error: commitmentsError } = visibleCommitmentIds.length
+    ? await db
     .from('commitments')
     .select('id,space_id,creator_id,recipient_id,body,due_at,status,last_action_by,last_action_at,created_at,updated_at')
-    .eq('space_id', membership.space_id)
+    .in('id', visibleCommitmentIds)
     .order('updated_at', { ascending: false })
     .limit(100)
+    : { data: [], error: null }
   if (commitmentsError) throw commitmentsError
   const commitmentIds = (commitments ?? []).map((commitment) => commitment.id)
+  const participantsByCommitment = await loadParticipants(commitmentIds)
   let latestMessages: CommitmentMessage[] = []
   if (commitmentIds.length > 0) {
     const { data, error: messagesError } = await db.rpc('latest_commitment_messages', {
@@ -84,17 +172,57 @@ export async function loadDashboard(userId: string): Promise<{
   }
   return {
     space: { ...spaceRow, members } as Space,
-    commitments: (commitments ?? []) as Commitment[],
+    profile: {
+      display_name: profileById.get(userId) ?? 'Pessoa',
+      description: descriptions.get(userId) ?? '',
+    },
+    contacts,
+    contactRequests,
+    commitments: (commitments ?? []).map((commitment) => ({
+      ...commitment,
+      participants: participantsByCommitment.get(commitment.id) ?? [],
+    })) as Commitment[],
     latestMessages,
   }
+}
+
+export async function saveMyProfile(displayName: string, description: string): Promise<void> {
+  const { error } = await client().rpc('save_my_profile', {
+    p_display_name: displayName,
+    p_description: description,
+  })
+  if (error) throw error
+}
+
+export async function touchMyPresence(): Promise<void> {
+  const { error } = await client().rpc('touch_my_presence')
+  if (error) throw error
+}
+
+export async function changeMyPassword(currentPassword: string, newPassword: string): Promise<void> {
+  const db = client()
+  const { data, error: userError } = await db.auth.getUser()
+  if (userError) throw userError
+  if (!data.user.email) throw new Error('A conta não possui um e-mail para confirmar a senha atual.')
+
+  const { error: signInError } = await db.auth.signInWithPassword({
+    email: data.user.email,
+    password: currentPassword,
+  })
+  if (signInError?.code === 'invalid_credentials') throw new Error('current_password_invalid')
+  if (signInError) throw signInError
+
+  const { error: updateError } = await db.auth.updateUser({ password: newPassword })
+  if (updateError) throw updateError
 }
 
 export async function loadCommitmentConversation(commitmentId: string): Promise<{
   messages: CommitmentMessage[]
   events: CommitmentStatusEvent[]
+  participantEvents: CommitmentParticipantEvent[]
 }> {
   const db = client()
-  const [messagesResult, eventsResult] = await Promise.all([
+  const [messagesResult, eventsResult, participantEventsResult] = await Promise.all([
     db
       .from('commitment_messages')
       .select('id,commitment_id,sender_id,body,created_at')
@@ -107,12 +235,20 @@ export async function loadCommitmentConversation(commitmentId: string): Promise<
       .eq('commitment_id', commitmentId)
       .order('created_at', { ascending: true })
       .order('id', { ascending: true }),
+    db
+      .from('commitment_participant_events')
+      .select('id,commitment_id,actor_id,subject_id,event_type,created_at')
+      .eq('commitment_id', commitmentId)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true }),
   ])
   if (messagesResult.error) throw messagesResult.error
   if (eventsResult.error) throw eventsResult.error
+  if (participantEventsResult.error) throw participantEventsResult.error
   return {
     messages: (messagesResult.data ?? []) as CommitmentMessage[],
     events: (eventsResult.data ?? []) as CommitmentStatusEvent[],
+    participantEvents: (participantEventsResult.data ?? []) as CommitmentParticipantEvent[],
   }
 }
 
@@ -130,7 +266,9 @@ export async function searchCommitments(filters: {
   })
   if (error) throw error
 
-  return ((data ?? []) as CommitmentSearchRow[]).map((row) => {
+  const rows = (data ?? []) as CommitmentSearchRow[]
+  const participantsByCommitment = await loadParticipants(rows.map((row) => row.id))
+  return rows.map((row) => {
     const makeMessage = (
       id: string | null,
       body: string | null,
@@ -171,8 +309,29 @@ export async function searchCommitments(filters: {
         row.matched_message_sender_id,
         row.matched_message_created_at,
       ),
+      participants: participantsByCommitment.get(row.id) ?? [],
     }
   })
+}
+
+export async function requestContactByEmail(email: string): Promise<{
+  userId: string
+  displayName: string
+  status: string
+}> {
+  const { data, error } = await client().rpc('request_contact_by_email', { p_email: email })
+  if (error) throw error
+  const result = (data ?? [])[0]
+  if (!result) throw new Error('Não encontramos uma conta com esse e-mail.')
+  return { userId: result.user_id, displayName: result.display_name, status: result.request_status }
+}
+
+export async function respondToContactRequest(userId: string, accept: boolean): Promise<void> {
+  const { error } = await client().rpc('respond_to_contact_request', {
+    p_contact_user_id: userId,
+    p_accept: accept,
+  })
+  if (error) throw error
 }
 
 export async function createSpace(name: string): Promise<void> {
@@ -189,6 +348,20 @@ export async function createInvite(): Promise<string> {
   return data
 }
 
+export async function createContactInvite(): Promise<string> {
+  const { data, error } = await client().rpc('create_contact_invite')
+  if (error) throw error
+  if (typeof data !== 'string' || !/^[0-9a-f]{64}$/.test(data)) {
+    throw new Error('O servidor retornou um convite de contato inválido.')
+  }
+  return data
+}
+
+export async function acceptContactInvite(token: string): Promise<void> {
+  const { error } = await client().rpc('accept_contact_invite', { p_token: token })
+  if (error) throw error
+}
+
 export async function acceptInvite(token: string): Promise<void> {
   const { error } = await client().rpc('accept_space_invite', { p_token: token })
   if (error) throw error
@@ -196,19 +369,35 @@ export async function acceptInvite(token: string): Promise<void> {
 
 export async function createCommitment(
   spaceId: string,
-  recipientId: string,
+  recipientIds: string[],
   body: string,
   dueAt: string | null,
 ): Promise<string> {
-  const { data, error } = await client().rpc('create_commitment', {
+  const { data, error } = await client().rpc('create_group_commitment', {
     p_space_id: spaceId,
-    p_recipient_id: recipientId,
+    p_recipient_ids: recipientIds,
     p_body: body,
     p_due_at: dueAt,
   })
   if (error) throw error
   if (typeof data !== 'string') throw new Error('O servidor não retornou o combinado criado.')
   return data
+}
+
+export async function addCommitmentParticipants(commitmentId: string, userIds: string[]): Promise<void> {
+  const { error } = await client().rpc('add_commitment_participants', {
+    p_commitment_id: commitmentId,
+    p_user_ids: userIds,
+  })
+  if (error) throw error
+}
+
+export async function respondToCommitmentInvite(commitmentId: string, accept: boolean): Promise<void> {
+  const { error } = await client().rpc('respond_to_commitment_invite', {
+    p_commitment_id: commitmentId,
+    p_accept: accept,
+  })
+  if (error) throw error
 }
 
 export async function sendCommitmentMessage(commitmentId: string, body: string): Promise<void> {

@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { loadCommitmentConversation, sendCommitmentMessage } from '../lib/api'
+import {
+  addCommitmentParticipants,
+  loadCommitmentConversation,
+  respondToCommitmentInvite,
+  sendCommitmentMessage,
+} from '../lib/api'
 import {
   characterLength,
   displayDate,
@@ -8,7 +13,9 @@ import {
   validateChatMessage,
   type Commitment,
   type CommitmentMessage,
+  type CommitmentParticipantEvent,
   type CommitmentStatusEvent,
+  type Contact,
 } from '../lib/domain'
 import { friendlyError } from '../lib/supabase'
 
@@ -18,6 +25,7 @@ export function CommitmentConversation({
   commitment,
   currentUserId,
   memberNames,
+  contacts,
   busy,
   realtimeConnected,
   refreshKey,
@@ -28,6 +36,7 @@ export function CommitmentConversation({
   commitment: Commitment
   currentUserId: string
   memberNames: Map<string, string>
+  contacts: Contact[]
   busy: boolean
   realtimeConnected: boolean
   refreshKey: number
@@ -37,16 +46,23 @@ export function CommitmentConversation({
 }) {
   const [messages, setMessages] = useState<CommitmentMessage[]>([])
   const [events, setEvents] = useState<CommitmentStatusEvent[]>([])
+  const [participantEvents, setParticipantEvents] = useState<CommitmentParticipantEvent[]>([])
   const [draft, setDraft] = useState('')
+  const [selectedContactIds, setSelectedContactIds] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
   const [conversationError, setConversationError] = useState('')
   const [notice, setNotice] = useState('')
   const timelineEndRef = useRef<HTMLDivElement>(null)
-  const isRecipient = commitment.recipient_id === currentUserId
+  const participants = commitment.participants ?? []
+  const visibleParticipants = participants.filter((participant) => participant.access_status !== 'declined')
+  const myParticipant = participants.find((participant) => participant.user_id === currentUserId)
+  const isRecipient = myParticipant?.role === 'recipient'
+  const isCreator = commitment.creator_id === currentUserId
+  const isAccessInvite = myParticipant?.access_status === 'invited'
   const isClosed = commitment.status === 'cancelled' || commitment.status === 'completed'
-  const otherMemberId = isRecipient ? commitment.creator_id : commitment.recipient_id
-  const otherMemberName = memberNames.get(otherMemberId) ?? 'Pessoa'
+  const existingParticipantIds = new Set(participants.map((participant) => participant.user_id))
+  const contactsToAdd = contacts.filter((contact) => !existingParticipantIds.has(contact.user_id))
 
   const refreshConversation = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true)
@@ -54,6 +70,7 @@ export function CommitmentConversation({
       const conversation = await loadCommitmentConversation(commitment.id)
       setMessages(conversation.messages)
       setEvents(conversation.events)
+      setParticipantEvents(conversation.participantEvents ?? [])
       setConversationError('')
     } catch (caught) {
       setConversationError(friendlyError(caught))
@@ -84,6 +101,7 @@ export function CommitmentConversation({
   const timeline = useMemo(() => [
     ...messages.map((message) => ({ kind: 'message' as const, item: message, time: message.created_at })),
     ...events.map((event) => ({ kind: 'event' as const, item: event, time: event.created_at })),
+    ...participantEvents.map((event) => ({ kind: 'participant-event' as const, item: event, time: event.created_at })),
   ].sort((a, b) => Date.parse(a.time) - Date.parse(b.time)), [events, messages])
 
   useEffect(() => {
@@ -119,24 +137,65 @@ export function CommitmentConversation({
     await refreshConversation(true)
   }
 
-  const statusActions: ConversationAction[] = isRecipient
-    ? commitment.status === 'pending'
+  async function resolveJoinInvite(accept: boolean) {
+    setConversationError('')
+    setNotice('')
+    setSending(true)
+    try {
+      await respondToCommitmentInvite(commitment.id, accept)
+      if (!accept) {
+        onBack()
+        await onRefresh()
+        return
+      }
+      setNotice('Você entrou no combinado e agora pode consultar o histórico.')
+      await onRefresh()
+      await refreshConversation(true)
+    } catch (caught) {
+      setConversationError(friendlyError(caught))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  async function addContacts(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (selectedContactIds.length === 0) return
+    setConversationError('')
+    setNotice('')
+    setSending(true)
+    try {
+      await addCommitmentParticipants(commitment.id, selectedContactIds)
+      setSelectedContactIds([])
+      setNotice('Convite enviado. O contato poderá aceitar para ver o histórico.')
+      await onRefresh()
+    } catch (caught) {
+      setConversationError(friendlyError(caught))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const statusActions: ConversationAction[] = isRecipient && myParticipant?.access_status === 'active'
+    ? myParticipant.response_status === 'pending'
       ? ['confirm', 'decline']
-      : commitment.status === 'confirmed'
+      : myParticipant.response_status === 'confirmed' && !isClosed
         ? ['decline']
         : []
-    : commitment.status === 'pending' || commitment.status === 'declined'
-      ? ['cancel']
-      : commitment.status === 'confirmed'
-        ? ['complete', 'cancel']
-        : []
+    : isCreator
+      ? commitment.status === 'pending' || commitment.status === 'declined'
+        ? ['cancel']
+        : commitment.status === 'confirmed'
+          ? ['complete', 'cancel']
+          : []
+      : []
 
   return (
     <section className="conversation-panel" aria-label={`Conversa: ${commitment.body}`}>
       <header className="conversation-header">
         <button className="button button-quiet conversation-back" type="button" onClick={onBack}>‹ Voltar</button>
         <div className="conversation-heading">
-          <strong>{otherMemberName}</strong>
+          <strong>{visibleParticipants.length > 2 ? `Grupo · ${visibleParticipants.length} pessoas` : visibleParticipants.find((participant) => participant.user_id !== currentUserId)?.display_name ?? 'Combinado'}</strong>
           <span className={`status-pill status-${commitment.status}`}>{statusLabels[commitment.status]}</span>
         </div>
         <button className="button button-quiet conversation-refresh" type="button" onClick={() => {
@@ -152,6 +211,27 @@ export function CommitmentConversation({
         <span>Sem notificações com o app fechado</span>
       </div>
 
+      <div className="group-participants" aria-label="Participantes do combinado">
+        <strong>Participantes</strong>
+        {visibleParticipants.map((participant) => (
+          <span key={participant.user_id}>
+            {participant.user_id === currentUserId ? 'Você' : participant.display_name}
+            {' · '}
+            {participant.role === 'creator'
+              ? 'Criou o combinado'
+              : participant.access_status === 'invited'
+                ? 'Convite pendente'
+                : participant.access_status === 'declined'
+                  ? 'Recusou o convite'
+                : participant.response_status === 'pending'
+                  ? 'Aguardando resposta'
+                  : participant.response_status === 'confirmed'
+                    ? 'Confirmou'
+                    : 'Não consegue'}
+          </span>
+        ))}
+      </div>
+
       <div className="conversation-timeline" aria-label="Mensagens e atualizações">
         <article className={`chat-bubble chat-request${commitment.creator_id === currentUserId ? ' chat-own' : ''}`}>
           <p className="chat-request-label">COMBINADO</p>
@@ -162,7 +242,15 @@ export function CommitmentConversation({
           </span>
         </article>
 
-        {timeline.map((entry) => entry.kind === 'message' ? (
+        {isAccessInvite ? (
+          <div className="join-history-invite">
+            <p>Você foi adicionado a este combinado. Ao aceitar, poderá participar e ver as mensagens anteriores.</p>
+            <div className="button-row">
+              <button className="button button-primary" type="button" onClick={() => void resolveJoinInvite(true)} disabled={sending || !navigator.onLine}>Aceitar e ver conversa</button>
+              <button className="button button-quiet" type="button" onClick={() => void resolveJoinInvite(false)} disabled={sending || !navigator.onLine}>Recusar</button>
+            </div>
+          </div>
+        ) : timeline.map((entry) => entry.kind === 'message' ? (
           <article
             className={`chat-bubble${entry.item.sender_id === currentUserId ? ' chat-own' : ''}`}
             key={`message-${entry.item.id}`}
@@ -172,15 +260,28 @@ export function CommitmentConversation({
               {memberNames.get(entry.item.sender_id) ?? 'Pessoa'} · {displayTimestamp(entry.item.created_at)}
             </span>
           </article>
-        ) : (
+        ) : entry.kind === 'event' ? (
           <p className="status-event" key={`event-${entry.item.id}`}>
             {memberNames.get(entry.item.actor_id) ?? 'Pessoa'} mudou o status de{' '}
             <strong>{statusLabels[entry.item.from_status]}</strong> para{' '}
             <strong>{statusLabels[entry.item.to_status]}</strong>
             <time dateTime={entry.item.created_at}>{displayTimestamp(entry.item.created_at)}</time>
           </p>
+        ) : (
+          <p className="status-event" key={`participant-event-${entry.item.id}`}>
+            {entry.item.event_type === 'recipient_invited'
+              ? `${memberNames.get(entry.item.actor_id) ?? 'Pessoa'} adicionou ${memberNames.get(entry.item.subject_id) ?? 'uma pessoa'} ao combinado`
+              : entry.item.event_type === 'participant_joined'
+                ? `${memberNames.get(entry.item.subject_id) ?? 'Uma pessoa'} entrou no combinado e recebeu acesso ao histórico`
+                : entry.item.event_type === 'invite_declined'
+                  ? `${memberNames.get(entry.item.subject_id) ?? 'Uma pessoa'} recusou o convite para entrar no combinado`
+                : entry.item.event_type === 'response_confirmed'
+                  ? `${memberNames.get(entry.item.subject_id) ?? 'Uma pessoa'} confirmou o combinado`
+                  : `${memberNames.get(entry.item.subject_id) ?? 'Uma pessoa'} não consegue realizar o combinado`}
+            <time dateTime={entry.item.created_at}>{displayTimestamp(entry.item.created_at)}</time>
+          </p>
         ))}
-        {loading && timeline.length === 0 && <p className="empty-copy">Carregando conversa…</p>}
+        {!isAccessInvite && loading && timeline.length === 0 && <p className="empty-copy">Carregando conversa…</p>}
         <div ref={timelineEndRef} />
       </div>
 
@@ -201,6 +302,29 @@ export function CommitmentConversation({
               </button>
             ))}
           </div>
+        )}
+
+        {isCreator && !isClosed && contactsToAdd.length > 0 && (
+          <form className="add-participants-form" onSubmit={(event) => void addContacts(event)}>
+            <fieldset className="recipient-options">
+              <legend>Adicionar contato ao combinado</legend>
+              {contactsToAdd.map((contact) => (
+                <label key={contact.user_id}>
+                  <input
+                    type="checkbox"
+                    checked={selectedContactIds.includes(contact.user_id)}
+                    onChange={(event) => setSelectedContactIds((ids) => event.currentTarget.checked
+                      ? [...ids, contact.user_id]
+                      : ids.filter((id) => id !== contact.user_id))}
+                  />
+                  {contact.display_name}
+                </label>
+              ))}
+            </fieldset>
+            <button className="button button-secondary" type="submit" disabled={sending || !navigator.onLine || selectedContactIds.length === 0}>
+              Adicionar selecionados
+            </button>
+          </form>
         )}
 
         {isClosed ? (

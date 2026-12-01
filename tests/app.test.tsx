@@ -20,7 +20,17 @@ const mocks = vi.hoisted(() => ({
   loadDashboard: vi.fn(),
   loadCommitmentConversation: vi.fn(),
   sendCommitmentMessage: vi.fn(),
+  createCommitment: vi.fn(),
+  requestContactByEmail: vi.fn(),
+  respondToContactRequest: vi.fn(),
+  createContactInvite: vi.fn(),
+  acceptContactInvite: vi.fn(),
+  addCommitmentParticipants: vi.fn(),
+  respondToCommitmentInvite: vi.fn(),
   searchCommitments: vi.fn(),
+  saveMyProfile: vi.fn(),
+  changeMyPassword: vi.fn(),
+  touchMyPresence: vi.fn(),
 }))
 
 vi.mock('../src/lib/supabase', () => ({
@@ -40,7 +50,17 @@ vi.mock('../src/lib/api', () => ({
   loadDashboard: mocks.loadDashboard,
   loadCommitmentConversation: mocks.loadCommitmentConversation,
   sendCommitmentMessage: mocks.sendCommitmentMessage,
+  createCommitment: mocks.createCommitment,
+  requestContactByEmail: mocks.requestContactByEmail,
+  respondToContactRequest: mocks.respondToContactRequest,
+  createContactInvite: mocks.createContactInvite,
+  acceptContactInvite: mocks.acceptContactInvite,
+  addCommitmentParticipants: mocks.addCommitmentParticipants,
+  respondToCommitmentInvite: mocks.respondToCommitmentInvite,
   searchCommitments: mocks.searchCommitments,
+  saveMyProfile: mocks.saveMyProfile,
+  changeMyPassword: mocks.changeMyPassword,
+  touchMyPresence: mocks.touchMyPresence,
   acceptInvite: vi.fn(),
   createCommitment: vi.fn(),
   createInvite: vi.fn(),
@@ -68,14 +88,93 @@ describe('App feedback and authentication states', () => {
     mocks.auth.onAuthStateChange.mockReturnValue({
       data: { subscription: { unsubscribe: vi.fn() } },
     })
+
     mocks.realtimeChannel.on.mockReturnValue(mocks.realtimeChannel)
     mocks.realtimeChannel.subscribe.mockReturnValue(mocks.realtimeChannel)
     mocks.auth.signInWithPassword.mockResolvedValue({ error: null })
-    mocks.loadDashboard.mockResolvedValue({ space: null, commitments: [], latestMessages: [] })
-    mocks.loadCommitmentConversation.mockResolvedValue({ messages: [], events: [] })
+    mocks.loadDashboard.mockResolvedValue({ space: null, contacts: [], contactRequests: [], commitments: [], latestMessages: [] })
+    mocks.loadCommitmentConversation.mockResolvedValue({ messages: [], events: [], participantEvents: [] })
     mocks.sendCommitmentMessage.mockResolvedValue(undefined)
+    mocks.createCommitment.mockResolvedValue('commitment-created')
+    mocks.requestContactByEmail.mockResolvedValue({
+      userId: 'user-test-2',
+      displayName: 'Pessoa B',
+      status: 'pending',
+    })
+    mocks.respondToContactRequest.mockResolvedValue(undefined)
+    mocks.createContactInvite.mockResolvedValue('a'.repeat(64))
+    mocks.acceptContactInvite.mockResolvedValue(undefined)
+    mocks.addCommitmentParticipants.mockResolvedValue(undefined)
+    mocks.respondToCommitmentInvite.mockResolvedValue(undefined)
     mocks.searchCommitments.mockResolvedValue([])
+    mocks.saveMyProfile.mockResolvedValue(undefined)
+    mocks.changeMyPassword.mockResolvedValue(undefined)
+    mocks.touchMyPresence.mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+  })
+
+  it('updates profile details and changes the password from the profile screen', async () => {
+    mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
+    mocks.loadDashboard.mockResolvedValue({
+      space: {
+        id: 'space-test',
+        name: 'Meu espaço',
+        created_by: 'user-test-1',
+        members: [{ user_id: 'user-test-1', display_name: 'Pessoa A', joined_at: '' }],
+      },
+      profile: { display_name: 'Pessoa A', description: 'Descrição atual' },
+      contacts: [],
+      contactRequests: [],
+      commitments: [],
+      latestMessages: [],
+    })
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Perfil' }))
+    expect(await screen.findByText('Status: Online')).toBeVisible()
+    expect(screen.getByLabelText('E-mail')).toHaveValue('person@example.invalid')
+    expect(screen.getByLabelText('E-mail')).toHaveAttribute('readonly')
+
+    fireEvent.change(screen.getByLabelText('Nome do perfil'), { target: { value: '  Pessoa Editada  ' } })
+    fireEvent.change(screen.getByLabelText('Descrição'), { target: { value: '  Nova descrição  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar perfil' }))
+    await waitFor(() => {
+      expect(mocks.saveMyProfile).toHaveBeenCalledWith('Pessoa Editada', 'Nova descrição')
+    })
+    expect(await screen.findByText('Perfil atualizado.')).toBeVisible()
+
+    fireEvent.change(screen.getByLabelText('Senha atual'), { target: { value: 'current-password' } })
+    fireEvent.change(screen.getByLabelText('Nova senha'), { target: { value: 'new-password-123' } })
+    fireEvent.change(screen.getByLabelText('Confirme a nova senha'), { target: { value: 'new-password-123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Atualizar senha' }))
+    await waitFor(() => {
+      expect(mocks.changeMyPassword).toHaveBeenCalledWith('current-password', 'new-password-123')
+    })
+    expect(await screen.findByText('Senha atualizada.')).toBeVisible()
+
+    fireEvent.change(screen.getByLabelText('Senha atual'), { target: { value: 'same-password' } })
+    fireEvent.change(screen.getByLabelText('Nova senha'), { target: { value: 'same-password' } })
+    fireEvent.change(screen.getByLabelText('Confirme a nova senha'), { target: { value: 'same-password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Atualizar senha' }))
+    expect(await screen.findByText('Escolha uma senha diferente da atual.')).toBeVisible()
+    expect(mocks.changeMyPassword).toHaveBeenCalledTimes(1)
+  })
+
+  it('switches between the four primary pages from the bottom navigation', async () => {
+    mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
+    render(<App />)
+
+    const commitmentsButton = await screen.findByRole('button', { name: 'Combinados' })
+    expect(commitmentsButton).toHaveAttribute('aria-current', 'page')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Contatos' }))
+    expect(screen.getByRole('heading', { name: 'Contatos' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Contatos' })).toHaveAttribute('aria-current', 'page')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Histórico' }))
+    expect(screen.getByRole('heading', { name: 'Histórico', level: 1 })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Histórico' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('shows the signed-out screen and a generic sign-in error', async () => {
@@ -116,6 +215,76 @@ describe('App feedback and authentication states', () => {
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Seu espaço ainda não existe' })).toBeVisible())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('sends an exact-email contact request and refreshes the dashboard', async () => {
+    mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
+    mocks.loadDashboard.mockResolvedValue({
+      space: {
+        id: 'space-test',
+        name: 'Meu espaço',
+        created_by: 'user-test-1',
+        members: [{ user_id: 'user-test-1', display_name: 'Pessoa A', joined_at: '' }],
+      },
+      contacts: [],
+      contactRequests: [],
+      commitments: [],
+      latestMessages: [],
+    })
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Contatos' }))
+    fireEvent.change(await screen.findByLabelText('Adicionar contato pelo e-mail'), {
+      target: { value: 'friend@example.invalid' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar pedido' }))
+
+    await waitFor(() => {
+      expect(mocks.requestContactByEmail).toHaveBeenCalledWith('friend@example.invalid')
+    })
+    expect(await screen.findByText('Pedido enviado para Pessoa B.')).toBeVisible()
+  })
+
+  it('creates a group commitment for the selected contacts', async () => {
+    mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
+    const space = {
+      id: 'space-test',
+      name: 'Meu espaço',
+      created_by: 'user-test-1',
+      members: [
+        { user_id: 'user-test-1', display_name: 'Pessoa A', joined_at: '' },
+        { user_id: 'user-test-2', display_name: 'Pessoa B', joined_at: '2026-12-01T10:00:00Z' },
+        { user_id: 'user-test-3', display_name: 'Pessoa C', joined_at: '2026-12-01T10:01:00Z' },
+      ],
+    }
+    mocks.loadDashboard.mockResolvedValue({
+      space,
+      contacts: [
+        { user_id: 'user-test-2', display_name: 'Pessoa B', description: '', is_online: false, created_at: '2026-12-01T10:00:00Z' },
+        { user_id: 'user-test-3', display_name: 'Pessoa C', description: '', is_online: true, created_at: '2026-12-01T10:01:00Z' },
+      ],
+      contactRequests: [],
+      commitments: [],
+      latestMessages: [],
+    })
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Novo combinado' }))
+    fireEvent.change(screen.getByLabelText('O que você precisa combinar?'), {
+      target: { value: 'Organizar o almoço' },
+    })
+    fireEvent.click(screen.getByLabelText('Pessoa B'))
+    fireEvent.click(screen.getByLabelText('Pessoa C'))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar combinado' }))
+
+    await waitFor(() => {
+      expect(mocks.createCommitment).toHaveBeenCalledWith(
+        'space-test',
+        ['user-test-2', 'user-test-3'],
+        'Organizar o almoço',
+        null,
+      )
+    })
   })
 
   it('opens a commitment conversation and sends a persisted message', async () => {
@@ -212,7 +381,7 @@ describe('App feedback and authentication states', () => {
     expect(preview).toHaveTextContent('Rachel Cáceres: Pode')
   })
 
-  it('searches commitment text and applies the selected participant and creation-date range', async () => {
+  it('searches commitments and filters history results to completed commitments', async () => {
     mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
     const commitment = {
       id: 'commitment-search',
@@ -227,6 +396,12 @@ describe('App feedback and authentication states', () => {
       created_at: '2026-12-01T10:00:00Z',
       updated_at: '2026-12-01T10:00:00Z',
     }
+    const completedCommitment = {
+      ...commitment,
+      id: 'commitment-search-completed',
+      body: 'Combinado já finalizado',
+      status: 'completed' as const,
+    }
     mocks.loadDashboard.mockResolvedValue({
       space: {
         id: 'space-test',
@@ -240,13 +415,15 @@ describe('App feedback and authentication states', () => {
       commitments: [commitment],
       latestMessages: [],
     })
-    mocks.searchCommitments.mockResolvedValue([{
-      ...commitment,
-      latestMessage: null,
-      matchedMessage: null,
-    }])
+    mocks.searchCommitments.mockResolvedValue([
+      { ...commitment, latestMessage: null, matchedMessage: null },
+      { ...completedCommitment, latestMessage: null, matchedMessage: null },
+    ])
     render(<App />)
 
+    expect(screen.queryByRole('searchbox', { name: 'Pessoa participante' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Filtros' }))
+    expect(screen.getByLabelText('Pessoa participante')).toBeVisible()
     fireEvent.change(screen.getByLabelText('Buscar no combinado ou nas mensagens'), {
       target: { value: 'encomenda' },
     })
@@ -270,5 +447,16 @@ describe('App feedback and authentication states', () => {
     }, { timeout: 3000 })
     expect(await screen.findByRole('heading', { name: 'Resultados da busca' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Abrir conversa: Você consegue receber a encomenda?' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Histórico' }))
+    expect(await screen.findByRole('heading', { name: 'Resultados do histórico' })).toBeVisible()
+    expect(screen.getByLabelText('Buscar no combinado ou nas mensagens')).toHaveValue('encomenda')
+    expect(screen.getByRole('button', { name: 'Filtros (3)' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Abrir conversa: Combinado já finalizado' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Abrir conversa: Você consegue receber a encomenda?' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filtros (3)' }))
+    expect(screen.queryByRole('searchbox', { name: 'Pessoa participante' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Filtros (3)' }))
+    expect(screen.getByLabelText('Pessoa participante')).toHaveValue('Pessoa B')
   })
 })
