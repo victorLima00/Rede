@@ -3,6 +3,7 @@ import type {
   Commitment,
   CommitmentDeadlineProposal,
   CommitmentMessage,
+  CommitmentMessageReceipt,
   CommitmentParticipant,
   CommitmentParticipantEvent,
   CommitmentSearchResult,
@@ -357,6 +358,24 @@ export async function loadCommitmentConversation(commitmentId: string): Promise<
   if (eventsResult.error) throw eventsResult.error
   if (participantEventsResult.error) throw participantEventsResult.error
   if (proposalsResult.error) throw proposalsResult.error
+  const messageIds = (messagesResult.data ?? []).map((message) => message.id)
+  const receiptsResult = messageIds.length
+    ? await db
+      .from('commitment_message_receipts')
+      .select('message_id,recipient_id,delivered_at,read_at')
+      .in('message_id', messageIds)
+    : { data: [], error: null }
+  if (receiptsResult.error) throw receiptsResult.error
+  const receiptsByMessage = new Map<string, CommitmentMessageReceipt[]>()
+  for (const receipt of receiptsResult.data ?? []) {
+    const receipts = receiptsByMessage.get(receipt.message_id) ?? []
+    receipts.push({
+      recipient_id: receipt.recipient_id,
+      delivered_at: receipt.delivered_at,
+      read_at: receipt.read_at,
+    })
+    receiptsByMessage.set(receipt.message_id, receipts)
+  }
   const proposalIds = (proposalsResult.data ?? []).map((proposal) => proposal.id)
   const responsesResult = proposalIds.length
     ? await db
@@ -373,7 +392,10 @@ export async function loadCommitmentConversation(commitmentId: string): Promise<
     responsesByProposal.set(response.proposal_id, responses)
   }
   return {
-    messages: (messagesResult.data ?? []) as CommitmentMessage[],
+    messages: (messagesResult.data ?? []).map((message) => ({
+      ...message,
+      receipts: receiptsByMessage.get(message.id) ?? [],
+    })) as CommitmentMessage[],
     events: (eventsResult.data ?? []) as CommitmentStatusEvent[],
     participantEvents: (participantEventsResult.data ?? []) as CommitmentParticipantEvent[],
     deadlineProposals: (proposalsResult.data ?? []).map((proposal) => ({
@@ -566,6 +588,20 @@ export async function sendCommitmentMessage(commitmentId: string, body: string):
   const { error } = await client().rpc('send_commitment_message', {
     p_commitment_id: commitmentId,
     p_body: body,
+  })
+  if (error) throw error
+}
+
+export async function markCommitmentMessagesDelivered(commitmentId: string): Promise<void> {
+  const { error } = await client().rpc('mark_commitment_messages_delivered', {
+    p_commitment_id: commitmentId,
+  })
+  if (error) throw error
+}
+
+export async function markCommitmentMessagesRead(commitmentId: string): Promise<void> {
+  const { error } = await client().rpc('mark_commitment_messages_read', {
+    p_commitment_id: commitmentId,
   })
   if (error) throw error
 }

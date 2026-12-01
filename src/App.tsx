@@ -370,6 +370,13 @@ function App() {
       }, () => {
         setConversationRefreshKey((key) => key + 1)
       })
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'commitment_message_receipts',
+      }, () => {
+        setConversationRefreshKey((key) => key + 1)
+      })
       .subscribe((status) => {
         setDashboardRealtimeConnected(status === 'SUBSCRIBED')
       })

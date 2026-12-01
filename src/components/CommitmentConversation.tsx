@@ -3,6 +3,8 @@ import {
   addCommitmentParticipants,
   cancelCommitmentDueDateProposal,
   loadCommitmentConversation,
+  markCommitmentMessagesDelivered,
+  markCommitmentMessagesRead,
   proposeCommitmentDueDate,
   respondToCommitmentDueDateProposal,
   respondToCommitmentInvite,
@@ -23,6 +25,7 @@ import {
   type Commitment,
   type CommitmentDeadlineProposal,
   type CommitmentMessage,
+  type CommitmentMessageReceipt,
   type CommitmentParticipant,
   type CommitmentParticipantEvent,
   type CommitmentStatusEvent,
@@ -32,6 +35,64 @@ import {
 import { friendlyError } from '../lib/supabase'
 
 type ConversationAction = 'confirm' | 'decline' | 'cancel' | 'complete'
+
+function receiptState(receipt: CommitmentMessageReceipt): string {
+  if (receipt.read_at) return 'Visualizada'
+  if (receipt.delivered_at) return 'Entregue'
+  return 'Enviada'
+}
+
+function messageReceiptSummary(receipts: CommitmentMessageReceipt[]) {
+  const deliveredCount = receipts.filter((receipt) => receipt.delivered_at).length
+  const readCount = receipts.filter((receipt) => receipt.read_at).length
+  if (receipts.length === 0) {
+    return { ticks: '✓', label: 'Enviada', state: 'sent' }
+  }
+  if (receipts.length === 1) {
+    const state = receiptState(receipts[0])
+    return {
+      ticks: state === 'Visualizada' || state === 'Entregue' ? '✓✓' : '✓',
+      label: state,
+      state: state === 'Visualizada' ? 'read' : state === 'Entregue' ? 'delivered' : 'sent',
+    }
+  }
+  return {
+    ticks: deliveredCount > 0 ? '✓✓' : '✓',
+    label: `Entregue ${deliveredCount}/${receipts.length} · Visualizada ${readCount}/${receipts.length}`,
+    state: readCount === receipts.length ? 'read' : deliveredCount > 0 ? 'delivered' : 'sent',
+  }
+}
+
+function MessageReceiptDetails({
+  message,
+  currentUserId,
+  memberNames,
+}: {
+  message: CommitmentMessage
+  currentUserId: string
+  memberNames: Map<string, string>
+}) {
+  if (message.sender_id !== currentUserId) return null
+  const receipts = message.receipts ?? []
+  const summary = messageReceiptSummary(receipts)
+  return (
+    <details className={`chat-message-receipts receipt-${summary.state}`}>
+      <summary aria-label={`Status da mensagem: ${summary.label}`}>
+        <span aria-hidden="true" className="receipt-ticks">{summary.ticks}</span>
+        <span>{summary.label}</span>
+      </summary>
+      {receipts.length > 0 && (
+        <div className="message-receipt-list">
+          {receipts.map((receipt) => (
+            <span key={receipt.recipient_id}>
+              {memberNames.get(receipt.recipient_id) ?? 'Pessoa'} · {receiptState(receipt)}
+            </span>
+          ))}
+        </div>
+      )}
+    </details>
+  )
+}
 
 export function CommitmentConversation({
   commitment,
@@ -104,13 +165,19 @@ export function CommitmentConversation({
       setEvents(conversation.events)
       setParticipantEvents(conversation.participantEvents ?? [])
       setDeadlineProposals(conversation.deadlineProposals ?? [])
+      if (myParticipant?.access_status === 'active') {
+        await markCommitmentMessagesDelivered(commitment.id)
+        if (document.visibilityState === 'visible') {
+          await markCommitmentMessagesRead(commitment.id)
+        }
+      }
       setConversationError('')
     } catch (caught) {
       setConversationError(friendlyError(caught))
     } finally {
       setLoading(false)
     }
-  }, [commitment.id])
+  }, [commitment.id, myParticipant?.access_status])
 
   useEffect(() => {
     setPushEnabled(myParticipant?.push_enabled ?? false)
@@ -572,6 +639,11 @@ export function CommitmentConversation({
             <span className="chat-message-meta">
               {memberName(entry.item.sender_id)} · {displayTimestamp(entry.item.created_at)}
             </span>
+            <MessageReceiptDetails
+              message={entry.item}
+              currentUserId={currentUserId}
+              memberNames={memberNames}
+            />
           </article>
         ) : entry.kind === 'event' ? (
           <p className="status-event" key={`event-${entry.item.id}`}>

@@ -60,6 +60,13 @@ export interface CommitmentMessage {
   sender_id: string | null
   body: string
   created_at: string
+  receipts?: CommitmentMessageReceipt[]
+}
+
+export interface CommitmentMessageReceipt {
+  recipient_id: string
+  delivered_at: string | null
+  read_at: string | null
 }
 
 export interface CommitmentStatusEvent {

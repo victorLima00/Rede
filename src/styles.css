@@ -321,6 +321,12 @@ input::placeholder, textarea::placeholder { color: #939b95; }
 .chat-message-body { margin: 0; overflow-wrap: anywhere; font-size: .89rem; line-height: 1.5; white-space: pre-wrap; }
 .chat-request-due { margin: .45rem 0; color: var(--muted); font-size: .72rem; }
 .chat-message-meta { display: block; margin-top: .35rem; color: var(--muted); font-size: .64rem; text-align: right; }
+.chat-message-receipts { display: grid; justify-items: end; margin-top: .3rem; color: var(--muted); font-size: .62rem; }
+.chat-message-receipts summary { display: flex; align-items: center; gap: .28rem; cursor: pointer; list-style: none; }
+.chat-message-receipts summary::-webkit-details-marker { display: none; }
+.receipt-ticks { font-size: .78rem; font-weight: 800; letter-spacing: -.12em; }
+.receipt-read .receipt-ticks { color: #3876bf; }
+.message-receipt-list { display: grid; gap: .15rem; padding-top: .3rem; text-align: right; }
 .status-event { display: block; width: fit-content; max-width: min(90%, 560px); align-self: center; margin: .1rem 0; padding: .55rem .85rem; border: 1px solid #e5e2d9; border-radius: 999px; background: rgba(255, 254, 250, .88); color: var(--muted); font-size: .72rem; line-height: 1.45; text-align: center; overflow-wrap: anywhere; }
 .status-event time { display: block; margin-top: .2rem; font-size: .62rem; }
 .conversation-controls { display: grid; flex: 0 0 auto; gap: .65rem; padding: .8rem; border-top: 1px solid var(--line); background: var(--paper); }

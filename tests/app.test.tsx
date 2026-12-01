@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   loadCalendarCommitments: vi.fn(),
   loadCommitmentById: vi.fn(),
   loadCommitmentConversation: vi.fn(),
+  markCommitmentMessagesDelivered: vi.fn(),
+  markCommitmentMessagesRead: vi.fn(),
   sendCommitmentMessage: vi.fn(),
   createCommitment: vi.fn(),
   requestContactByEmail: vi.fn(),
@@ -63,6 +65,8 @@ vi.mock('../src/lib/api', () => ({
   loadCalendarCommitments: mocks.loadCalendarCommitments,
   loadCommitmentById: mocks.loadCommitmentById,
   loadCommitmentConversation: mocks.loadCommitmentConversation,
+  markCommitmentMessagesDelivered: mocks.markCommitmentMessagesDelivered,
+  markCommitmentMessagesRead: mocks.markCommitmentMessagesRead,
   sendCommitmentMessage: mocks.sendCommitmentMessage,
   createCommitment: mocks.createCommitment,
   requestContactByEmail: mocks.requestContactByEmail,
@@ -123,6 +127,8 @@ describe('App feedback and authentication states', () => {
     mocks.loadDashboard.mockResolvedValue({ space: null, contacts: [], contactRequests: [], commitments: [], latestMessages: [] })
     mocks.loadCalendarCommitments.mockResolvedValue([])
     mocks.loadCommitmentConversation.mockResolvedValue({ messages: [], events: [], participantEvents: [] })
+    mocks.markCommitmentMessagesDelivered.mockResolvedValue(undefined)
+    mocks.markCommitmentMessagesRead.mockResolvedValue(undefined)
     mocks.sendCommitmentMessage.mockResolvedValue(undefined)
     mocks.createCommitment.mockResolvedValue('commitment-created')
     mocks.requestContactByEmail.mockResolvedValue({
@@ -489,12 +495,43 @@ describe('App feedback and authentication states', () => {
           display_name: 'Pessoa B',
           push_enabled: true,
           reminder_minutes: [],
+        }, {
+          id: 'participant-test-3',
+          commitment_id: 'commitment-test',
+          user_id: 'user-test-3',
+          role: 'recipient',
+          access_status: 'active',
+          response_status: 'confirmed',
+          added_by: 'user-test-1',
+          added_at: '2026-12-01T10:00:00Z',
+          joined_at: '2026-12-01T10:01:00Z',
+          display_name: 'Pessoa C',
+          push_enabled: true,
+          reminder_minutes: [],
         }],
       }],
       latestMessages: [],
     })
     mocks.loadCommitmentConversation.mockResolvedValue({
-      messages: [],
+      messages: [{
+        id: 'message-test',
+        commitment_id: 'commitment-test',
+        sender_id: 'user-test-1',
+        body: 'Mensagem de grupo',
+        created_at: '2026-12-01T10:03:00Z',
+        receipts: [
+          {
+            recipient_id: 'user-test-2',
+            delivered_at: '2026-12-01T10:04:00Z',
+            read_at: '2026-12-01T10:05:00Z',
+          },
+          {
+            recipient_id: 'user-test-3',
+            delivered_at: null,
+            read_at: null,
+          },
+        ],
+      }],
       events: [{
         id: 'event-test',
         commitment_id: 'commitment-test',
@@ -510,6 +547,15 @@ describe('App feedback and authentication states', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Abrir conversa: Você consegue receber a encomenda?' }))
     expect(await screen.findByText('COMBINADO')).toBeVisible()
     expect(await screen.findByText(/mudou o status de/)).toBeVisible()
+    const receiptSummary = await screen.findByLabelText('Status da mensagem: Entregue 1/2 · Visualizada 1/2')
+    expect(receiptSummary).toBeVisible()
+    fireEvent.click(receiptSummary)
+    expect(screen.getByText('Pessoa B · Visualizada')).toBeVisible()
+    expect(screen.getByText('Pessoa C · Enviada')).toBeVisible()
+    await waitFor(() => {
+      expect(mocks.markCommitmentMessagesDelivered).toHaveBeenCalledWith('commitment-test')
+      expect(mocks.markCommitmentMessagesRead).toHaveBeenCalledWith('commitment-test')
+    })
     expect(await screen.findByRole('dialog', { name: 'Notificações deste combinado' })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Agora não' }))
     const composer = screen.getByLabelText('Escreva uma mensagem (até 500 caracteres)')

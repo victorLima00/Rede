@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(19);
+select plan(28);
 
 insert into auth.users (
   id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -44,6 +44,13 @@ select is(
   'Posso explicar melhor.',
   'message is stored trimmed'
 );
+select set_config(
+  'test.message_id',
+  (select id::text from public.commitment_messages
+   where commitment_id = current_setting('test.commitment_id')::uuid
+     and body = 'Posso explicar melhor.'),
+  true
+);
 select lives_ok(
   $$ select public.send_commitment_message(current_setting('test.commitment_id')::uuid, repeat('x', 500)) $$,
   'message accepts exactly 500 characters'
@@ -51,6 +58,64 @@ select lives_ok(
 select throws_ok(
   $$ select public.send_commitment_message(current_setting('test.commitment_id')::uuid, repeat('x', 501)) $$,
   'P0001', 'invalid_message', 'message rejects more than 500 characters'
+);
+
+select set_config('request.jwt.claim.sub', '20000000-0000-4000-8000-000000000002', true);
+select is(
+  (select count(*) from public.commitment_message_receipts
+   where message_id = current_setting('test.message_id')::uuid
+     and recipient_id = '20000000-0000-4000-8000-000000000002'),
+  1::bigint,
+  'each other active participant gets a receipt row'
+);
+select is(
+  (select count(*) from public.commitment_message_receipts
+   where message_id = current_setting('test.message_id')::uuid
+     and recipient_id = '20000000-0000-4000-8000-000000000001'),
+  0::bigint,
+  'sender does not get a receipt row for their own message'
+);
+select lives_ok(
+  $$ select public.mark_commitment_messages_delivered(current_setting('test.commitment_id')::uuid) $$,
+  'recipient can mark conversation messages delivered'
+);
+select ok(
+  (select delivered_at is not null and read_at is null
+   from public.commitment_message_receipts
+   where message_id = current_setting('test.message_id')::uuid
+     and recipient_id = '20000000-0000-4000-8000-000000000002'),
+  'delivery receipt does not imply the message was read'
+);
+select lives_ok(
+  $$ select public.mark_commitment_messages_read(current_setting('test.commitment_id')::uuid) $$,
+  'recipient can mark conversation messages read'
+);
+select ok(
+  (select delivered_at is not null and read_at is not null
+   from public.commitment_message_receipts
+   where message_id = current_setting('test.message_id')::uuid
+     and recipient_id = '20000000-0000-4000-8000-000000000002'),
+  'read receipt also records delivery'
+);
+select set_config('request.jwt.claim.sub', '20000000-0000-4000-8000-000000000001', true);
+select ok(
+  (select read_at is not null
+   from public.commitment_message_receipts
+   where message_id = current_setting('test.message_id')::uuid
+     and recipient_id = '20000000-0000-4000-8000-000000000002'),
+  'sender can read the recipient receipt'
+);
+select set_config('request.jwt.claim.sub', '20000000-0000-4000-8000-000000000003', true);
+select throws_ok(
+  $$ select public.mark_commitment_messages_read(current_setting('test.commitment_id')::uuid) $$,
+  'P0001', 'not_authorized', 'nonparticipants cannot mark messages read'
+);
+select set_config('request.jwt.claim.sub', '20000000-0000-4000-8000-000000000002', true);
+select throws_ok(
+  $$ update public.commitment_message_receipts
+     set read_at = null
+     where message_id = current_setting('test.message_id')::uuid $$,
+  '42501', null, 'participants cannot forge receipt timestamps'
 );
 
 select set_config('request.jwt.claim.sub', '20000000-0000-4000-8000-000000000002', true);
