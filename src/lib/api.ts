@@ -34,13 +34,15 @@ async function loadParticipants(commitmentIds: string[]): Promise<Map<string, Co
   const db = client()
   const { data, error } = await db
     .from('commitment_participants')
-    .select('commitment_id,user_id,role,access_status,response_status,added_by,added_at,joined_at')
+    .select('id,commitment_id,user_id,role,access_status,response_status,added_by,added_at,joined_at')
     .in('commitment_id', commitmentIds)
     .order('added_at', { ascending: true })
   if (error) throw error
 
   const rows = data ?? []
-  const userIds = [...new Set(rows.map((participant) => participant.user_id))]
+  const userIds = [...new Set(rows
+    .map((participant) => participant.user_id)
+    .filter((userId): userId is string => userId !== null))]
   const { data: profiles, error: profilesError } = userIds.length
     ? await db.from('profiles').select('user_id,display_name').in('user_id', userIds)
     : { data: [], error: null }
@@ -51,6 +53,7 @@ async function loadParticipants(commitmentIds: string[]): Promise<Map<string, Co
   for (const row of rows) {
     const participants = result.get(row.commitment_id) ?? []
     participants.push({
+      id: row.id,
       commitment_id: row.commitment_id,
       user_id: row.user_id,
       role: row.role,
@@ -59,7 +62,7 @@ async function loadParticipants(commitmentIds: string[]): Promise<Map<string, Co
       added_by: row.added_by,
       added_at: row.added_at,
       joined_at: row.joined_at,
-      display_name: names.get(row.user_id) ?? 'Pessoa',
+      display_name: row.user_id ? names.get(row.user_id) ?? 'Pessoa' : 'Conta excluída',
     })
     result.set(row.commitment_id, participants)
   }
@@ -286,6 +289,32 @@ export async function changeMyPassword(currentPassword: string, newPassword: str
   if (updateError) throw updateError
 }
 
+export async function deleteMyAccount(password: string): Promise<void> {
+  const { error } = await client().functions.invoke('delete-account', {
+    body: { password },
+  })
+  if (!error) return
+
+  const context = 'context' in error ? error.context : null
+  if (context instanceof Response) {
+    let responseBody: unknown
+    try {
+      responseBody = await context.clone().json()
+    } catch {
+      throw error
+    }
+    if (
+      typeof responseBody === 'object'
+      && responseBody !== null
+      && 'code' in responseBody
+      && responseBody.code === 'current_password_invalid'
+    ) {
+      throw new Error('current_password_invalid')
+    }
+  }
+  throw error
+}
+
 export async function loadCommitmentConversation(commitmentId: string): Promise<{
   messages: CommitmentMessage[]
   events: CommitmentStatusEvent[]
@@ -345,7 +374,7 @@ export async function searchCommitments(filters: {
       senderId: string | null,
       createdAt: string | null,
     ): CommitmentMessage | null => {
-      if (!id || !body || !senderId || !createdAt) return null
+      if (!id || !body || !createdAt) return null
       return {
         id,
         commitment_id: row.id,

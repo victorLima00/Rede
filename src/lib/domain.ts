@@ -3,12 +3,12 @@ export type CommitmentStatus = 'pending' | 'confirmed' | 'declined' | 'cancelled
 export interface Commitment {
   id: string
   space_id: string
-  creator_id: string
-  recipient_id: string
+  creator_id: string | null
+  recipient_id: string | null
   body: string
   due_at: string | null
   status: CommitmentStatus
-  last_action_by: string
+  last_action_by: string | null
   last_action_at: string
   created_at: string
   updated_at: string
@@ -16,12 +16,13 @@ export interface Commitment {
 }
 
 export interface CommitmentParticipant {
+  id: string
   commitment_id: string
-  user_id: string
+  user_id: string | null
   role: 'creator' | 'recipient'
   access_status: 'active' | 'invited' | 'declined'
   response_status: 'pending' | 'confirmed' | 'declined'
-  added_by: string
+  added_by: string | null
   added_at: string
   joined_at: string | null
   display_name: string
@@ -30,7 +31,7 @@ export interface CommitmentParticipant {
 export interface CommitmentMessage {
   id: string
   commitment_id: string
-  sender_id: string
+  sender_id: string | null
   body: string
   created_at: string
 }
@@ -40,16 +41,16 @@ export interface CommitmentStatusEvent {
   commitment_id: string
   from_status: CommitmentStatus
   to_status: CommitmentStatus
-  actor_id: string
+  actor_id: string | null
   created_at: string
 }
 
 export interface CommitmentParticipantEvent {
   id: string
   commitment_id: string
-  actor_id: string
-  subject_id: string
-  event_type: 'recipient_invited' | 'participant_joined' | 'invite_declined' | 'response_confirmed' | 'response_declined'
+  actor_id: string | null
+  subject_id: string | null
+  event_type: 'recipient_invited' | 'participant_joined' | 'invite_declined' | 'response_confirmed' | 'response_declined' | 'account_deleted'
   created_at: string
 }
 
@@ -87,7 +88,7 @@ export interface SpaceMember {
 export interface Space {
   id: string
   name: string
-  created_by: string
+  created_by: string | null
   members: SpaceMember[]
 }
 

@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   respondToCommitmentInvite: vi.fn(),
   searchCommitments: vi.fn(),
   saveMyProfile: vi.fn(),
+  deleteMyAccount: vi.fn(),
   savePushSubscription: vi.fn(),
   removePushSubscription: vi.fn(),
   changeMyPassword: vi.fn(),
@@ -65,6 +66,7 @@ vi.mock('../src/lib/api', () => ({
   respondToCommitmentInvite: mocks.respondToCommitmentInvite,
   searchCommitments: mocks.searchCommitments,
   saveMyProfile: mocks.saveMyProfile,
+  deleteMyAccount: mocks.deleteMyAccount,
   savePushSubscription: mocks.savePushSubscription,
   removePushSubscription: mocks.removePushSubscription,
   changeMyPassword: mocks.changeMyPassword,
@@ -103,6 +105,7 @@ describe('App feedback and authentication states', () => {
     mocks.realtimeChannel.on.mockReturnValue(mocks.realtimeChannel)
     mocks.realtimeChannel.subscribe.mockReturnValue(mocks.realtimeChannel)
     mocks.auth.signInWithPassword.mockResolvedValue({ error: null })
+    mocks.auth.signOut.mockResolvedValue({ error: null })
     mocks.loadDashboard.mockResolvedValue({ space: null, contacts: [], contactRequests: [], commitments: [], latestMessages: [] })
     mocks.loadCalendarCommitments.mockResolvedValue([])
     mocks.loadCommitmentConversation.mockResolvedValue({ messages: [], events: [], participantEvents: [] })
@@ -120,6 +123,7 @@ describe('App feedback and authentication states', () => {
     mocks.respondToCommitmentInvite.mockResolvedValue(undefined)
     mocks.searchCommitments.mockResolvedValue([])
     mocks.saveMyProfile.mockResolvedValue(undefined)
+    mocks.deleteMyAccount.mockResolvedValue(undefined)
     mocks.savePushSubscription.mockResolvedValue(undefined)
     mocks.removePushSubscription.mockResolvedValue(undefined)
     mocks.changeMyPassword.mockResolvedValue(undefined)
@@ -196,6 +200,47 @@ describe('App feedback and authentication states', () => {
     expect(await screen.findByRole('heading', { name: 'Número de celular' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Indisponível temporariamente' })).toBeDisabled()
     expect(screen.queryByLabelText('Celular')).not.toBeInTheDocument()
+  })
+
+  it('requires password and typed confirmation before deleting the account', async () => {
+    mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
+    mocks.loadDashboard.mockResolvedValue({
+      space: {
+        id: 'space-test',
+        name: 'Meu espaço',
+        created_by: 'user-test-1',
+        members: [{ user_id: 'user-test-1', display_name: 'Pessoa A', joined_at: '' }],
+      },
+      profile: { display_name: 'Pessoa A', description: '' },
+      contacts: [],
+      contactRequests: [],
+      commitments: [],
+      latestMessages: [],
+    })
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Perfil' }))
+    const deleteButton = await screen.findByRole('button', { name: 'Excluir minha conta' })
+    expect(deleteButton).toBeDisabled()
+
+    fireEvent.change(screen.getByLabelText('Senha atual', { selector: '#account-deletion-password' }), {
+      target: { value: 'current-password' },
+    })
+    fireEvent.change(screen.getByLabelText('Digite EXCLUIR para confirmar'), {
+      target: { value: 'EXCLUI' },
+    })
+    expect(deleteButton).toBeDisabled()
+    expect(mocks.deleteMyAccount).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText('Digite EXCLUIR para confirmar'), {
+      target: { value: 'EXCLUIR' },
+    })
+    fireEvent.click(deleteButton)
+
+    await waitFor(() => {
+      expect(mocks.deleteMyAccount).toHaveBeenCalledWith('current-password')
+      expect(mocks.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    })
   })
 
   it('switches between the four primary pages from the bottom navigation', async () => {

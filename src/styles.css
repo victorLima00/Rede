@@ -177,6 +177,8 @@ input::placeholder, textarea::placeholder { color: #939b95; }
 .button-primary:not(:disabled):hover { background: var(--green-dark); }
 .button-secondary { border-color: #b7c9c0; background: var(--green-light); color: var(--green-dark); }
 .button-secondary:not(:disabled):hover { background: #d9e7df; }
+.button-danger { background: var(--danger); color: white; }
+.button-danger:not(:disabled):hover { background: #742d27; }
 .button-quiet { border-color: #deded7; background: transparent; color: var(--ink); }
 .button-quiet:not(:disabled):hover { background: #f2f1eb; }
 .button-row { display: flex; flex-wrap: wrap; gap: .6rem; }
@@ -204,8 +206,10 @@ input::placeholder, textarea::placeholder { color: #939b95; }
 .contacts-heading { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
 .contacts-heading h2 { margin-bottom: 0; }
 .profile-settings { display: grid; gap: 1rem; margin-top: 1rem; }
-.profile-panel, .phone-panel, .password-panel { display: grid; gap: .65rem; }
-.profile-panel h2, .phone-panel h2, .password-panel h2 { margin-bottom: .2rem; }
+.profile-panel, .phone-panel, .password-panel, .account-deletion-panel { display: grid; gap: .65rem; }
+.profile-panel h2, .phone-panel h2, .password-panel h2, .account-deletion-panel h2 { margin-bottom: .2rem; }
+.account-deletion-panel { border-color: #e3bbb4; }
+.account-deletion-panel > p:not(.eyebrow) { color: var(--muted); line-height: 1.55; }
 .profile-form { display: grid; gap: .9rem; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .profile-presence { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; color: var(--muted); font-size: .85rem; }
 .profile-presence.is-online { color: #285d3b; }

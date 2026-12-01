@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { changeMyPassword, saveMyProfile } from '../lib/api'
+import { changeMyPassword, deleteMyAccount, saveMyProfile } from '../lib/api'
 import { PushSettings } from './PushSettings'
 import { characterLength, type UserProfile } from '../lib/domain'
 import { friendlyError } from '../lib/supabase'
@@ -11,6 +11,7 @@ export function ProfileSettings({
   online,
   presenceError,
   onSaved,
+  onAccountDeleted,
 }: {
   profile: UserProfile
   email: string
@@ -18,6 +19,7 @@ export function ProfileSettings({
   online: boolean
   presenceError: string
   onSaved: () => Promise<boolean>
+  onAccountDeleted: () => Promise<void>
 }) {
   const [displayName, setDisplayName] = useState(profile.display_name)
   const [description, setDescription] = useState(profile.description)
@@ -30,6 +32,10 @@ export function ProfileSettings({
   const [profileNotice, setProfileNotice] = useState('')
   const [passwordError, setPasswordError] = useState('')
   const [passwordNotice, setPasswordNotice] = useState('')
+  const [accountPassword, setAccountPassword] = useState('')
+  const [accountConfirmation, setAccountConfirmation] = useState('')
+  const [deletingAccount, setDeletingAccount] = useState(false)
+  const [accountError, setAccountError] = useState('')
 
   async function submitProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -92,6 +98,29 @@ export function ProfileSettings({
       setPasswordError(friendlyError(caught))
     } finally {
       setChangingPassword(false)
+    }
+  }
+
+  async function submitAccountDeletion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (accountConfirmation !== 'EXCLUIR') {
+      setAccountError('Digite EXCLUIR exatamente como aparece para confirmar.')
+      return
+    }
+    if (!accountPassword) {
+      setAccountError('Informe sua senha atual.')
+      return
+    }
+
+    setAccountError('')
+    setDeletingAccount(true)
+    try {
+      await deleteMyAccount(accountPassword)
+      await onAccountDeleted()
+    } catch (caught) {
+      setAccountError(friendlyError(caught))
+    } finally {
+      setDeletingAccount(false)
     }
   }
 
@@ -191,6 +220,48 @@ export function ProfileSettings({
           {passwordNotice && <p className="message message-notice" role="status">{passwordNotice}</p>}
           <button className="button button-secondary" type="submit" disabled={!online || changingPassword}>
             {changingPassword ? 'Atualizando…' : 'Atualizar senha'}
+          </button>
+        </form>
+      </section>
+
+      <section className="panel account-deletion-panel" aria-labelledby="account-deletion-title">
+        <p className="eyebrow">AÇÃO PERMANENTE</p>
+        <h2 id="account-deletion-title">Excluir conta</h2>
+        <p>
+          Sua conta, perfil, contatos e inscrições de notificações push serão removidos permanentemente.
+          Mensagens e combinados compartilhados serão preservados com o nome “Conta excluída”.
+        </p>
+        <p>
+          Combinados em andamento criados por você serão cancelados e os participantes notificados.
+          Em conversas individuais, o criador poderá cancelar; em grupos, sua resposta deixa de ser necessária.
+        </p>
+        <form className="form-panel profile-form" onSubmit={(event) => void submitAccountDeletion(event)}>
+          <label htmlFor="account-deletion-password">Senha atual
+            <input
+              id="account-deletion-password"
+              type="password"
+              value={accountPassword}
+              onChange={(event) => setAccountPassword(event.currentTarget.value)}
+              autoComplete="current-password"
+              required
+            />
+          </label>
+          <label htmlFor="account-deletion-confirmation">Digite EXCLUIR para confirmar
+            <input
+              id="account-deletion-confirmation"
+              value={accountConfirmation}
+              onChange={(event) => setAccountConfirmation(event.currentTarget.value)}
+              autoComplete="off"
+              required
+            />
+          </label>
+          {accountError && <p className="message message-error" role="alert">{accountError}</p>}
+          <button
+            className="button button-danger"
+            type="submit"
+            disabled={!online || deletingAccount || accountConfirmation !== 'EXCLUIR' || !accountPassword}
+          >
+            {deletingAccount ? 'Excluindo conta…' : 'Excluir minha conta'}
           </button>
         </form>
       </section>

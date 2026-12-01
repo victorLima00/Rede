@@ -63,6 +63,8 @@ export function CommitmentConversation({
   const isClosed = commitment.status === 'cancelled' || commitment.status === 'completed'
   const existingParticipantIds = new Set(participants.map((participant) => participant.user_id))
   const contactsToAdd = contacts.filter((contact) => !existingParticipantIds.has(contact.user_id))
+  const memberName = (userId: string | null, fallback = 'Pessoa') =>
+    userId === null ? 'Conta excluída' : memberNames.get(userId) ?? fallback
 
   const refreshConversation = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true)
@@ -176,18 +178,20 @@ export function CommitmentConversation({
     }
   }
 
-  const statusActions: ConversationAction[] = isRecipient && myParticipant?.access_status === 'active'
-    ? myParticipant.response_status === 'pending'
-      ? ['confirm', 'decline']
-      : myParticipant.response_status === 'confirmed' && !isClosed
-        ? ['decline']
-        : []
-    : isCreator
-      ? commitment.status === 'pending' || commitment.status === 'declined'
-        ? ['cancel']
-        : commitment.status === 'confirmed'
-          ? ['complete', 'cancel']
+  const statusActions: ConversationAction[] = isClosed
+    ? []
+    : isRecipient && myParticipant?.access_status === 'active'
+      ? myParticipant.response_status === 'pending'
+        ? ['confirm', 'decline']
+        : myParticipant.response_status === 'confirmed'
+          ? ['decline']
           : []
+      : isCreator
+        ? commitment.status === 'pending' || commitment.status === 'declined'
+          ? ['cancel']
+          : commitment.status === 'confirmed'
+            ? ['complete', 'cancel']
+            : []
       : []
 
   return (
@@ -214,7 +218,7 @@ export function CommitmentConversation({
       <div className="group-participants" aria-label="Participantes do combinado">
         <strong>Participantes</strong>
         {visibleParticipants.map((participant) => (
-          <span key={participant.user_id}>
+          <span key={participant.id}>
             {participant.user_id === currentUserId ? 'Você' : participant.display_name}
             {' · '}
             {participant.role === 'creator'
@@ -238,7 +242,7 @@ export function CommitmentConversation({
           <p className="chat-message-body">{commitment.body}</p>
           <p className="chat-request-due">Prazo: {displayDate(commitment.due_at)}</p>
           <span className="chat-message-meta">
-            {memberNames.get(commitment.creator_id) ?? 'Pessoa'} · {displayTimestamp(commitment.created_at)}
+            {memberName(commitment.creator_id)} · {displayTimestamp(commitment.created_at)}
           </span>
         </article>
 
@@ -257,27 +261,29 @@ export function CommitmentConversation({
           >
             <p className="chat-message-body">{entry.item.body}</p>
             <span className="chat-message-meta">
-              {memberNames.get(entry.item.sender_id) ?? 'Pessoa'} · {displayTimestamp(entry.item.created_at)}
+              {memberName(entry.item.sender_id)} · {displayTimestamp(entry.item.created_at)}
             </span>
           </article>
         ) : entry.kind === 'event' ? (
           <p className="status-event" key={`event-${entry.item.id}`}>
-            {memberNames.get(entry.item.actor_id) ?? 'Pessoa'} mudou o status de{' '}
+            {memberName(entry.item.actor_id)} mudou o status de{' '}
             <strong>{statusLabels[entry.item.from_status]}</strong> para{' '}
             <strong>{statusLabels[entry.item.to_status]}</strong>
             <time dateTime={entry.item.created_at}>{displayTimestamp(entry.item.created_at)}</time>
           </p>
         ) : (
           <p className="status-event" key={`participant-event-${entry.item.id}`}>
-            {entry.item.event_type === 'recipient_invited'
-              ? `${memberNames.get(entry.item.actor_id) ?? 'Pessoa'} adicionou ${memberNames.get(entry.item.subject_id) ?? 'uma pessoa'} ao combinado`
+            {entry.item.event_type === 'account_deleted'
+              ? 'Um participante cancelou sua participação ao excluir a conta.'
+              : entry.item.event_type === 'recipient_invited'
+              ? `${memberName(entry.item.actor_id)} adicionou ${memberName(entry.item.subject_id, 'uma pessoa')} ao combinado`
               : entry.item.event_type === 'participant_joined'
-                ? `${memberNames.get(entry.item.subject_id) ?? 'Uma pessoa'} entrou no combinado e recebeu acesso ao histórico`
+                ? `${memberName(entry.item.subject_id, 'Uma pessoa')} entrou no combinado e recebeu acesso ao histórico`
                 : entry.item.event_type === 'invite_declined'
-                  ? `${memberNames.get(entry.item.subject_id) ?? 'Uma pessoa'} recusou o convite para entrar no combinado`
+                  ? `${memberName(entry.item.subject_id, 'Uma pessoa')} recusou o convite para entrar no combinado`
                 : entry.item.event_type === 'response_confirmed'
-                  ? `${memberNames.get(entry.item.subject_id) ?? 'Uma pessoa'} confirmou o combinado`
-                  : `${memberNames.get(entry.item.subject_id) ?? 'Uma pessoa'} não consegue realizar o combinado`}
+                  ? `${memberName(entry.item.subject_id, 'Uma pessoa')} confirmou o combinado`
+                  : `${memberName(entry.item.subject_id, 'Uma pessoa')} não consegue realizar o combinado`}
             <time dateTime={entry.item.created_at}>{displayTimestamp(entry.item.created_at)}</time>
           </p>
         ))}

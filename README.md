@@ -100,6 +100,7 @@ Faça isso em um projeto dedicado ao piloto, sem registros pessoais de produçã
 
 1. Crie/acesse o projeto e guarde a senha do banco num gerenciador de senhas. Ela não é necessária no front-end.
 2. Depois de confirmar o `project ref` correto, aplique `supabase/migrations/` pelo fluxo de migrações aprovado. Para uso via CLI: autentique o CLI localmente, faça `npx supabase link --project-ref <PROJECT_REF>` e revise a lista de migrações antes de `npx supabase db push`. Não rode `db push` sem aprovação explícita e sem confirmar o projeto/ref. O CLI pode solicitar autenticação no próprio terminal; nunca cole tokens no chat ou em arquivos versionados.
+   Para habilitar autoexclusão, publique também `npx supabase functions deploy delete-account` depois de revisar a migração `20261202000200_account_deletion.sql`. A função exige sessão válida, confirmação de senha e mantém a verificação JWT ativa.
 3. No Supabase → Authentication → URL Configuration:
    - Site URL: endereço HTTPS de produção da Vercel.
    - Redirect URLs: inclua o domínio de produção e o endereço local exato usado durante o desenvolvimento/teste. Não use curingas amplos.
@@ -171,7 +172,9 @@ A barra flutuante inferior navega entre Combinados, Histórico, Contatos e Perfi
 
 ## Privacidade e exclusão de dados
 
-Cada adulto usa sua própria conta. Dados de perfis, contatos, convites, combinados e mensagens ficam no projeto Supabase do piloto. Todos os participantes devem concordar com o tratamento antes de inserir conteúdo real. Um contato adicionado posteriormente tem acesso ao histórico anterior após aceitar; informe os participantes antes de adicioná-lo. Não há botão de autoexclusão nesta versão: para retirar uma pessoa do piloto, interrompa o uso e a pessoa responsável deve revisar os combinados e espaços afetados antes de excluir dados ou a conta. Não apague uma conta diretamente enquanto ela ainda for referência de combinados.
+Cada adulto usa sua própria conta. Dados de perfis, contatos, convites, combinados e mensagens ficam no projeto Supabase do piloto. Todos os participantes devem concordar com o tratamento antes de inserir conteúdo real. Um contato adicionado posteriormente tem acesso ao histórico anterior após aceitar; informe os participantes antes de adicioná-lo.
+
+Com a migração `20261202000200_account_deletion.sql` aplicada e a função `delete-account` publicada, a pessoa pode excluir a própria conta em **Perfil → Excluir conta**, confirmando a senha atual e digitando `EXCLUIR`. A conta, o perfil, os contatos e as inscrições de notificações push são removidos. Mensagens e eventos compartilhados são preservados sob o nome “Conta excluída”. Combinados em andamento criados pela pessoa são cancelados e os participantes notificados; em combinados individuais em que ela era participante, o criador pode cancelar; em grupos, a resposta da pessoa excluída deixa de ser necessária. Push depende da configuração e da permissão em cada aparelho.
 
 Para apagar **um espaço específico** e os combinados e conversas associados, depois de obter a autorização apropriada, avisar todos os participantes e confirmar o ID correto, use o SQL Editor do projeto:
 
@@ -186,7 +189,7 @@ delete from public.spaces;
 delete from auth.users;
 ```
 
-As chaves estrangeiras removem registros dependentes, mas um combinado criado em outro espaço pode continuar referenciando a pessoa. A exclusão é irreversível. Se o projeto não for exclusivamente do piloto, não execute a segunda sequência; revise os combinados em que a pessoa participa e remova somente dados/contas autorizados.
+As chaves estrangeiras removem registros dependentes ou anonimizam referências históricas conforme a migração aplicada. A exclusão é irreversível. Se o projeto não for exclusivamente do piloto, não execute a segunda sequência; revise os espaços e remova somente dados/contas autorizados.
 
 ## Limitações conhecidas do primeiro piloto
 
@@ -198,7 +201,7 @@ As chaves estrangeiras removem registros dependentes, mas um combinado criado em
 - Consulta automática a cada 30 segundos apenas enquanto a tela estiver visível; Atualizar busca o estado confirmado pelo servidor.
 - O histórico apresenta até os 100 combinados mais recentes.
 - A busca pode retornar até 1.000 combinados por consulta.
-- O dono do projeto precisa gerenciar solicitações de exclusão; não existe autoexclusão no app.
+- A autoexclusão depende da migração e da Edge Function `delete-account` estarem aplicadas/publicadas no projeto Supabase correto.
 - Endereço de suporte é opcional e não vem preenchido.
 - A migração/testes SQL precisam ser aplicados/rodados no projeto local ou remoto correspondente antes de usar a aplicação; o front-end não os cria automaticamente.
 

@@ -345,8 +345,14 @@ function App() {
   const memberNames = useMemo(
     () => new Map([
       ...(space?.members ?? []).map((member) => [member.user_id, member.display_name] as const),
-      ...commitments.flatMap((item) => (item.participants ?? []).map((participant) => [participant.user_id, participant.display_name] as const)),
-      ...(searchResults ?? []).flatMap((item) => (item.participants ?? []).map((participant) => [participant.user_id, participant.display_name] as const)),
+      ...commitments.flatMap((item) => (item.participants ?? [])
+        .flatMap((participant) => participant.user_id
+          ? [[participant.user_id, participant.display_name] as const]
+          : [])),
+      ...(searchResults ?? []).flatMap((item) => (item.participants ?? [])
+        .flatMap((participant) => participant.user_id
+          ? [[participant.user_id, participant.display_name] as const]
+          : [])),
     ]),
     [commitments, searchResults, space?.members],
   )
@@ -800,6 +806,12 @@ function App() {
               online={online}
               presenceError={presenceError}
               onSaved={refresh}
+              onAccountDeleted={async () => {
+                if (!supabase) return
+                const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' })
+                if (signOutError) throw signOutError
+                setSession(null)
+              }}
             />
           ) : (
             <section className="panel conversation-loading" aria-label="Perfil indisponível">
@@ -1284,11 +1296,11 @@ function CommitmentPreview({
   const otherMemberNames = otherParticipants.map((participant) => participant.display_name)
   const counterpartLabel = otherMemberNames.length > 2
     ? `${otherMemberNames.slice(0, 2).join(', ')} +${otherMemberNames.length - 2}`
-    : otherMemberNames.join(', ') || memberNames.get(item.creator_id) || 'Pessoa'
+    : otherMemberNames.join(', ') || (item.creator_id ? memberNames.get(item.creator_id) : 'Conta excluída') || 'Pessoa'
   const recipientParticipants = participants.filter((participant) => participant.role === 'recipient')
   const confirmedParticipants = recipientParticipants.filter((participant) => participant.response_status === 'confirmed').length
   const latestMessagePreview = latestMessage
-    ? `${latestMessage.sender_id === currentUserId ? 'Você' : memberNames.get(latestMessage.sender_id) ?? 'Pessoa'}: ${latestMessage.body}`
+    ? `${latestMessage.sender_id === currentUserId ? 'Você' : latestMessage.sender_id ? memberNames.get(latestMessage.sender_id) ?? 'Pessoa' : 'Conta excluída'}: ${latestMessage.body}`
     : null
   return (
     <button className="conversation-preview" type="button" onClick={onOpen} aria-label={`Abrir conversa: ${item.body}`}>
