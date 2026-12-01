@@ -26,6 +26,32 @@ export interface CommitmentParticipant {
   added_at: string
   joined_at: string | null
   display_name: string
+  push_enabled: boolean
+  reminder_minutes: ReminderMinutes[]
+}
+
+export type ReminderMinutes = 5 | 10 | 15 | 30 | 60 | 180 | 360 | 1440
+export type DeadlineProposalStatus = 'pending' | 'accepted' | 'rejected' | 'cancelled'
+
+export interface CommitmentDeadlineProposalResponse {
+  id: string
+  proposal_id: string
+  user_id: string | null
+  decision: 'accepted' | 'rejected'
+  created_at: string
+}
+
+export interface CommitmentDeadlineProposal {
+  id: string
+  commitment_id: string
+  proposed_by: string | null
+  current_due_at: string | null
+  proposed_due_at: string
+  status: DeadlineProposalStatus
+  created_at: string
+  updated_at: string
+  resolved_at: string | null
+  responses: CommitmentDeadlineProposalResponse[]
 }
 
 export interface CommitmentMessage {
@@ -132,4 +158,10 @@ export function displayDate(value: string | null): string {
 
 export function displayTimestamp(value: string): string {
   return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
+}
+
+export function localDateTimeValue(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }

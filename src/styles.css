@@ -315,6 +315,24 @@ input::placeholder, textarea::placeholder { color: #939b95; }
 .conversation-controls { display: grid; gap: .65rem; padding: .8rem; border-top: 1px solid var(--line); background: var(--paper); }
 .conversation-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .conversation-actions .button { flex: 1 1 auto; }
+.conversation-settings { display: grid; gap: .45rem; }
+.commitment-notification-preferences { display: grid; gap: .45rem; padding: .8rem; border: 1px solid var(--line); border-radius: 14px; background: #fffefa; }
+.commitment-push-toggle, .reminder-period-options label { display: flex; align-items: flex-start; gap: .5rem; color: var(--ink); font-size: .82rem; }
+.commitment-push-toggle { font-weight: 700; }
+.commitment-notification-preferences input[type="checkbox"] { width: 18px; min-width: 18px; height: 18px; margin: 0; accent-color: var(--green); }
+.commitment-notification-preferences .field-hint { margin: 0; }
+.reminder-periods { display: grid; gap: .55rem; margin: .25rem 0 0; padding: .7rem; border: 1px solid var(--line); border-radius: 11px; }
+.reminder-periods legend { padding: 0 .25rem; color: var(--ink); font-size: .78rem; font-weight: 700; }
+.reminder-period-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: .5rem; }
+.reminder-periods:disabled { opacity: .58; }
+.deadline-proposal-card { display: grid; width: min(94%, 560px); gap: .45rem; align-self: center; padding: .85rem; border: 1px solid #d6dfd8; border-radius: 15px; background: #fffefa; box-shadow: 0 2px 6px rgba(34, 50, 45, .035); }
+.deadline-proposal-card h3, .deadline-proposal-card p { margin: 0; }
+.deadline-proposal-card h3 { font-size: .85rem; }
+.deadline-proposal-card p { color: var(--muted); font-size: .76rem; line-height: 1.45; }
+.deadline-proposal-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .2rem; }
+.deadline-proposal-actions .button { flex: 1 1 auto; }
+.deadline-proposal-form { display: grid; gap: .55rem; padding-top: .65rem; border-top: 1px solid var(--line); }
+.deadline-proposal-form .field-hint { margin: 0; }
 .add-participants-form { display: grid; gap: .6rem; padding-top: .65rem; border-top: 1px solid var(--line); }
 .message-composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .55rem; }
 .message-composer textarea { min-height: 48px; max-height: 140px; resize: vertical; border-radius: 15px; }

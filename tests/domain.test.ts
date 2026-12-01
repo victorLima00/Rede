@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { displayDate, localDateBoundary, statusLabels, validateChatMessage, validateCommitment } from '../src/lib/domain'
+import {
+  displayDate,
+  localDateBoundary,
+  localDateTimeValue,
+  statusLabels,
+  validateChatMessage,
+  validateCommitment,
+} from '../src/lib/domain'
 
 describe('validateCommitment', () => {
   const now = new Date('2026-11-30T12:00:00.000Z').getTime()
@@ -50,5 +57,15 @@ describe('localDateBoundary', () => {
     expect(start).toBe(new Date('2026-12-01T00:00:00').toISOString())
     expect(end).toBe(new Date('2026-12-02T00:00:00').toISOString())
     expect(localDateBoundary('')).toBeNull()
+  })
+})
+
+describe('localDateTimeValue', () => {
+  it('formats an ISO timestamp for a local date-time input without changing the instant', () => {
+    const timestamp = '2026-12-01T10:20:00.000Z'
+    const inputValue = localDateTimeValue(timestamp)
+
+    expect(new Date(inputValue).toISOString()).toBe(timestamp)
+    expect(localDateTimeValue('invalid')).toBe('')
   })
 })

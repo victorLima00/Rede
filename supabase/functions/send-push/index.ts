@@ -25,11 +25,12 @@ function notificationContent(notification: ClaimedNotification): { title: string
     return { title: 'Novo convite no Rede', body: 'Abra o aplicativo para ver o convite recebido.' }
   }
   if (notification.event_type === 'reminder') {
-    const when = notification.reminder_minutes === 1440
-      ? '24 horas'
-      : notification.reminder_minutes === 60
-        ? '1 hora'
-        : '15 minutos'
+    if (notification.reminder_minutes === null) {
+      throw new Error('reminder_minutes_missing')
+    }
+    const when = notification.reminder_minutes >= 60
+      ? `${notification.reminder_minutes / 60} ${notification.reminder_minutes === 60 ? 'hora' : 'horas'}`
+      : `${notification.reminder_minutes} minutos`
     return { title: 'Lembrete de prazo', body: `Um combinado tem prazo em ${when}. Abra o Rede para ver os detalhes.` }
   }
   return {

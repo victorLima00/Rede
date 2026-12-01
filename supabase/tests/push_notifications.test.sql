@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(19);
+select plan(20);
 
 insert into auth.users (
   id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -40,6 +40,7 @@ select set_config(
   )::text,
   true
 );
+reset role;
 select is(
   (select count(*) from public.push_notification_outbox
    where commitment_id = current_setting('test.commitment_id')::uuid
@@ -54,10 +55,36 @@ select is(
   0::bigint,
   'creator does not receive a push for their own invitation'
 );
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '30000000-0000-4000-8000-000000000001', true);
+select public.send_commitment_message(
+  current_setting('test.commitment_id')::uuid,
+  'Mensagem enviada antes da preferência'
+);
+reset role;
+select is(
+  (select count(*) from public.push_notification_outbox
+   where commitment_id = current_setting('test.commitment_id')::uuid
+     and event_type = 'message'
+     and recipient_id = '30000000-0000-4000-8000-000000000002'),
+  0::bigint,
+  'messages are not pushed before the recipient opts in for this commitment'
+);
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '30000000-0000-4000-8000-000000000001', true);
+select public.set_commitment_notification_preferences(
+  current_setting('test.commitment_id')::uuid, true, array[15]
+);
+select set_config('request.jwt.claim.sub', '30000000-0000-4000-8000-000000000002', true);
+select public.set_commitment_notification_preferences(
+  current_setting('test.commitment_id')::uuid, true, array[15]
+);
+select set_config('request.jwt.claim.sub', '30000000-0000-4000-8000-000000000001', true);
 select lives_ok(
   $$ select public.send_commitment_message(current_setting('test.commitment_id')::uuid, 'Mensagem sem conteúdo no push') $$,
   'sending a message enqueues a push event'
 );
+reset role;
 select is(
   (select count(*) from public.push_notification_outbox
    where commitment_id = current_setting('test.commitment_id')::uuid
@@ -73,6 +100,7 @@ select is(
   'message sender does not receive their own push'
 );
 
+set local role authenticated;
 select set_config('request.jwt.claim.sub', '30000000-0000-4000-8000-000000000002', true);
 select lives_ok(
   $$ select public.respond_to_commitment(current_setting('test.commitment_id')::uuid, 'confirm') $$,
@@ -106,7 +134,7 @@ select is(
 );
 select is(
   (select count(*) from public.claim_push_notifications(100)),
-  5::bigint,
+  6::bigint,
   'worker can claim each queued notification'
 );
 

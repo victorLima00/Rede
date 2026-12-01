@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
 import type {
   Commitment,
+  CommitmentDeadlineProposal,
   CommitmentMessage,
   CommitmentParticipant,
   CommitmentParticipantEvent,
@@ -8,6 +9,7 @@ import type {
   CommitmentStatusEvent,
   Contact,
   ContactRequest,
+  ReminderMinutes,
   Space,
   SpaceMember,
   UserProfile,
@@ -34,7 +36,7 @@ async function loadParticipants(commitmentIds: string[]): Promise<Map<string, Co
   const db = client()
   const { data, error } = await db
     .from('commitment_participants')
-    .select('id,commitment_id,user_id,role,access_status,response_status,added_by,added_at,joined_at')
+    .select('id,commitment_id,user_id,role,access_status,response_status,added_by,added_at,joined_at,push_enabled,reminder_minutes')
     .in('commitment_id', commitmentIds)
     .order('added_at', { ascending: true })
   if (error) throw error
@@ -63,6 +65,8 @@ async function loadParticipants(commitmentIds: string[]): Promise<Map<string, Co
       added_at: row.added_at,
       joined_at: row.joined_at,
       display_name: row.user_id ? names.get(row.user_id) ?? 'Pessoa' : 'Conta excluída',
+      push_enabled: row.push_enabled,
+      reminder_minutes: row.reminder_minutes as ReminderMinutes[],
     })
     result.set(row.commitment_id, participants)
   }
@@ -319,9 +323,10 @@ export async function loadCommitmentConversation(commitmentId: string): Promise<
   messages: CommitmentMessage[]
   events: CommitmentStatusEvent[]
   participantEvents: CommitmentParticipantEvent[]
+  deadlineProposals: CommitmentDeadlineProposal[]
 }> {
   const db = client()
-  const [messagesResult, eventsResult, participantEventsResult] = await Promise.all([
+  const [messagesResult, eventsResult, participantEventsResult, proposalsResult] = await Promise.all([
     db
       .from('commitment_messages')
       .select('id,commitment_id,sender_id,body,created_at')
@@ -340,14 +345,40 @@ export async function loadCommitmentConversation(commitmentId: string): Promise<
       .eq('commitment_id', commitmentId)
       .order('created_at', { ascending: true })
       .order('id', { ascending: true }),
+    db
+      .from('commitment_due_date_proposals')
+      .select('id,commitment_id,proposed_by,current_due_at,proposed_due_at,status,created_at,updated_at,resolved_at')
+      .eq('commitment_id', commitmentId)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true }),
   ])
   if (messagesResult.error) throw messagesResult.error
   if (eventsResult.error) throw eventsResult.error
   if (participantEventsResult.error) throw participantEventsResult.error
+  if (proposalsResult.error) throw proposalsResult.error
+  const proposalIds = (proposalsResult.data ?? []).map((proposal) => proposal.id)
+  const responsesResult = proposalIds.length
+    ? await db
+      .from('commitment_due_date_proposal_responses')
+      .select('id,proposal_id,user_id,decision,created_at')
+      .in('proposal_id', proposalIds)
+      .order('created_at', { ascending: true })
+    : { data: [], error: null }
+  if (responsesResult.error) throw responsesResult.error
+  const responsesByProposal = new Map<string, CommitmentDeadlineProposal['responses']>()
+  for (const response of (responsesResult.data ?? []) as CommitmentDeadlineProposal['responses']) {
+    const responses = responsesByProposal.get(response.proposal_id) ?? []
+    responses.push(response)
+    responsesByProposal.set(response.proposal_id, responses)
+  }
   return {
     messages: (messagesResult.data ?? []) as CommitmentMessage[],
     events: (eventsResult.data ?? []) as CommitmentStatusEvent[],
     participantEvents: (participantEventsResult.data ?? []) as CommitmentParticipantEvent[],
+    deadlineProposals: (proposalsResult.data ?? []).map((proposal) => ({
+      ...proposal,
+      responses: responsesByProposal.get(proposal.id) ?? [],
+    })) as CommitmentDeadlineProposal[],
   }
 }
 
@@ -471,12 +502,16 @@ export async function createCommitment(
   recipientIds: string[],
   body: string,
   dueAt: string | null,
+  pushEnabled = false,
+  reminderMinutes: ReminderMinutes[] = [],
 ): Promise<string> {
-  const { data, error } = await client().rpc('create_group_commitment', {
+  const { data, error } = await client().rpc('create_group_commitment_with_preferences', {
     p_space_id: spaceId,
     p_recipient_ids: recipientIds,
     p_body: body,
     p_due_at: dueAt,
+    p_push_enabled: pushEnabled,
+    p_reminder_minutes: reminderMinutes,
   })
   if (error) throw error
   if (typeof data !== 'string') throw new Error('O servidor não retornou o combinado criado.')
@@ -499,6 +534,33 @@ export async function respondToCommitmentInvite(commitmentId: string, accept: bo
   if (error) throw error
 }
 
+export async function respondToCommitmentInviteWithPreferences(
+  commitmentId: string,
+  pushEnabled: boolean,
+  reminderMinutes: ReminderMinutes[],
+): Promise<void> {
+  const { error } = await client().rpc('respond_to_commitment_invite_with_preferences', {
+    p_commitment_id: commitmentId,
+    p_accept: true,
+    p_push_enabled: pushEnabled,
+    p_reminder_minutes: reminderMinutes,
+  })
+  if (error) throw error
+}
+
+export async function saveCommitmentNotificationPreferences(
+  commitmentId: string,
+  pushEnabled: boolean,
+  reminderMinutes: ReminderMinutes[],
+): Promise<void> {
+  const { error } = await client().rpc('set_commitment_notification_preferences', {
+    p_commitment_id: commitmentId,
+    p_push_enabled: pushEnabled,
+    p_reminder_minutes: reminderMinutes,
+  })
+  if (error) throw error
+}
+
 export async function sendCommitmentMessage(commitmentId: string, body: string): Promise<void> {
   const { error } = await client().rpc('send_commitment_message', {
     p_commitment_id: commitmentId,
@@ -511,6 +573,53 @@ export async function respondToCommitment(id: string, action: 'confirm' | 'decli
   const { error } = await client().rpc('respond_to_commitment', {
     p_commitment_id: id,
     p_action: action,
+  })
+  if (error) throw error
+}
+
+export async function respondToCommitmentWithPreferences(
+  id: string,
+  pushEnabled: boolean,
+  reminderMinutes: ReminderMinutes[],
+): Promise<void> {
+  const { error } = await client().rpc('respond_to_commitment_with_preferences', {
+    p_commitment_id: id,
+    p_action: 'confirm',
+    p_push_enabled: pushEnabled,
+    p_reminder_minutes: reminderMinutes,
+  })
+  if (error) throw error
+}
+
+export async function proposeCommitmentDueDate(commitmentId: string, proposedDueAt: string): Promise<string> {
+  const { data, error } = await client().rpc('propose_commitment_due_date', {
+    p_commitment_id: commitmentId,
+    p_proposed_due_at: proposedDueAt,
+  })
+  if (error) throw error
+  if (typeof data !== 'string') throw new Error('O servidor não retornou a proposta de prazo.')
+  return data
+}
+
+export async function updateCommitmentDueDateProposal(proposalId: string, proposedDueAt: string): Promise<void> {
+  const { error } = await client().rpc('update_commitment_due_date_proposal', {
+    p_proposal_id: proposalId,
+    p_proposed_due_at: proposedDueAt,
+  })
+  if (error) throw error
+}
+
+export async function respondToCommitmentDueDateProposal(proposalId: string, accept: boolean): Promise<void> {
+  const { error } = await client().rpc('respond_to_commitment_due_date_proposal', {
+    p_proposal_id: proposalId,
+    p_accept: accept,
+  })
+  if (error) throw error
+}
+
+export async function cancelCommitmentDueDateProposal(proposalId: string): Promise<void> {
+  const { error } = await client().rpc('cancel_commitment_due_date_proposal', {
+    p_proposal_id: proposalId,
   })
   if (error) throw error
 }

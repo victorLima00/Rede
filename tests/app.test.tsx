@@ -29,6 +29,13 @@ const mocks = vi.hoisted(() => ({
   acceptContactInvite: vi.fn(),
   addCommitmentParticipants: vi.fn(),
   respondToCommitmentInvite: vi.fn(),
+  respondToCommitmentInviteWithPreferences: vi.fn(),
+  respondToCommitmentWithPreferences: vi.fn(),
+  saveCommitmentNotificationPreferences: vi.fn(),
+  proposeCommitmentDueDate: vi.fn(),
+  updateCommitmentDueDateProposal: vi.fn(),
+  respondToCommitmentDueDateProposal: vi.fn(),
+  cancelCommitmentDueDateProposal: vi.fn(),
   searchCommitments: vi.fn(),
   saveMyProfile: vi.fn(),
   deleteMyAccount: vi.fn(),
@@ -64,6 +71,13 @@ vi.mock('../src/lib/api', () => ({
   acceptContactInvite: mocks.acceptContactInvite,
   addCommitmentParticipants: mocks.addCommitmentParticipants,
   respondToCommitmentInvite: mocks.respondToCommitmentInvite,
+  respondToCommitmentInviteWithPreferences: mocks.respondToCommitmentInviteWithPreferences,
+  respondToCommitmentWithPreferences: mocks.respondToCommitmentWithPreferences,
+  saveCommitmentNotificationPreferences: mocks.saveCommitmentNotificationPreferences,
+  proposeCommitmentDueDate: mocks.proposeCommitmentDueDate,
+  updateCommitmentDueDateProposal: mocks.updateCommitmentDueDateProposal,
+  respondToCommitmentDueDateProposal: mocks.respondToCommitmentDueDateProposal,
+  cancelCommitmentDueDateProposal: mocks.cancelCommitmentDueDateProposal,
   searchCommitments: mocks.searchCommitments,
   saveMyProfile: mocks.saveMyProfile,
   deleteMyAccount: mocks.deleteMyAccount,
@@ -72,7 +86,6 @@ vi.mock('../src/lib/api', () => ({
   changeMyPassword: mocks.changeMyPassword,
   touchMyPresence: mocks.touchMyPresence,
   acceptInvite: vi.fn(),
-  createCommitment: vi.fn(),
   createInvite: vi.fn(),
   createSpace: vi.fn(),
   manageCommitment: vi.fn(),
@@ -121,6 +134,13 @@ describe('App feedback and authentication states', () => {
     mocks.acceptContactInvite.mockResolvedValue(undefined)
     mocks.addCommitmentParticipants.mockResolvedValue(undefined)
     mocks.respondToCommitmentInvite.mockResolvedValue(undefined)
+    mocks.respondToCommitmentInviteWithPreferences.mockResolvedValue(undefined)
+    mocks.respondToCommitmentWithPreferences.mockResolvedValue(undefined)
+    mocks.saveCommitmentNotificationPreferences.mockResolvedValue(undefined)
+    mocks.proposeCommitmentDueDate.mockResolvedValue('proposal-test')
+    mocks.updateCommitmentDueDateProposal.mockResolvedValue(undefined)
+    mocks.respondToCommitmentDueDateProposal.mockResolvedValue(undefined)
+    mocks.cancelCommitmentDueDateProposal.mockResolvedValue(undefined)
     mocks.searchCommitments.mockResolvedValue([])
     mocks.saveMyProfile.mockResolvedValue(undefined)
     mocks.deleteMyAccount.mockResolvedValue(undefined)
@@ -395,6 +415,8 @@ describe('App feedback and authentication states', () => {
     })
     fireEvent.click(screen.getByLabelText('Pessoa B'))
     fireEvent.click(screen.getByLabelText('Pessoa C'))
+    fireEvent.click(screen.getByLabelText('Receber notificações push deste combinado'))
+    fireEvent.click(screen.getByLabelText('15 minutos antes'))
     fireEvent.click(screen.getByRole('button', { name: 'Criar combinado' }))
 
     await waitFor(() => {
@@ -403,6 +425,8 @@ describe('App feedback and authentication states', () => {
         ['user-test-2', 'user-test-3'],
         'Organizar o almoço',
         null,
+        true,
+        [15],
       )
     })
   })
@@ -444,6 +468,7 @@ describe('App feedback and authentication states', () => {
         actor_id: 'user-test-2',
         created_at: '2026-12-01T10:05:00Z',
       }],
+      deadlineProposals: [],
     })
     render(<App />)
 

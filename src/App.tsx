@@ -3,6 +3,7 @@ import { useRegisterSW } from 'virtual:pwa-register/react'
 import type { Session } from '@supabase/supabase-js'
 import { CommitmentCalendar } from './components/CommitmentCalendar'
 import { CommitmentConversation } from './components/CommitmentConversation'
+import { CommitmentNotificationPreferences } from './components/CommitmentNotificationPreferences'
 import { ProfileSettings } from './components/ProfileSettings'
 import {
   acceptContactInvite,
@@ -18,6 +19,7 @@ import {
   requestContactByEmail,
   respondToContactRequest,
   respondToCommitment,
+  respondToCommitmentWithPreferences,
   searchCommitments,
   touchMyPresence,
 } from './lib/api'
@@ -35,6 +37,7 @@ import {
   type ContactRequest,
   type Space,
   type UserProfile,
+  type ReminderMinutes,
 } from './lib/domain'
 import { friendlyError, supabase, supabaseConfigured } from './lib/supabase'
 
@@ -84,6 +87,8 @@ function App() {
   const [actionBusy, setActionBusy] = useState<string | null>(null)
   const [showCreateSpace, setShowCreateSpace] = useState(false)
   const [showCommitmentForm, setShowCommitmentForm] = useState(false)
+  const [newCommitmentPushEnabled, setNewCommitmentPushEnabled] = useState(false)
+  const [newCommitmentReminderMinutes, setNewCommitmentReminderMinutes] = useState<ReminderMinutes[]>([])
   const [calendarView, setCalendarView] = useState(false)
   const [calendarCommitments, setCalendarCommitments] = useState<Commitment[]>([])
   const [calendarLoading, setCalendarLoading] = useState(false)
@@ -330,6 +335,27 @@ function App() {
         filter: `user_id=eq.${userId}`,
       }, () => {
         void refreshQuietly()
+        setConversationRefreshKey((key) => key + 1)
+      })
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'commitment_due_date_proposals',
+      }, () => {
+        setConversationRefreshKey((key) => key + 1)
+      })
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'commitment_due_date_proposal_responses',
+      }, () => {
+        setConversationRefreshKey((key) => key + 1)
+      })
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'commitment_due_date_proposal_events',
+      }, () => {
         setConversationRefreshKey((key) => key + 1)
       })
       .subscribe((status) => {
@@ -634,8 +660,17 @@ function App() {
     setError('')
     setActionBusy('create')
     try {
-      const commitmentId = await createCommitment(space.id, recipientIds, body, dueAt)
+      const commitmentId = await createCommitment(
+        space.id,
+        recipientIds,
+        body,
+        dueAt,
+        newCommitmentPushEnabled,
+        newCommitmentReminderMinutes,
+      )
       setShowCommitmentForm(false)
+      setNewCommitmentPushEnabled(false)
+      setNewCommitmentReminderMinutes([])
       setNotice('Combinado enviado. A conversa está pronta.')
       if (await refresh()) setOpenCommitmentId(commitmentId)
     } catch (caught) {
@@ -645,12 +680,24 @@ function App() {
     }
   }
 
-  async function commitmentAction(commitment: Commitment, action: 'confirm' | 'decline' | 'cancel' | 'complete') {
+  async function commitmentAction(
+    commitment: Commitment,
+    action: 'confirm' | 'decline' | 'cancel' | 'complete',
+    preferences?: { pushEnabled: boolean; reminderMinutes: ReminderMinutes[] },
+  ) {
     setError('')
     setActionBusy(commitment.id)
     try {
       if (action === 'confirm' || action === 'decline') {
-        await respondToCommitment(commitment.id, action)
+        if (action === 'confirm' && preferences) {
+          await respondToCommitmentWithPreferences(
+            commitment.id,
+            preferences.pushEnabled,
+            preferences.reminderMinutes,
+          )
+        } else {
+          await respondToCommitment(commitment.id, action)
+        }
       } else {
         await manageCommitment(commitment.id, action)
       }
@@ -965,6 +1012,12 @@ function App() {
                   </fieldset>
                   <label>Prazo (opcional)<input name="dueAt" type="datetime-local" /></label>
                   <p className="field-hint">O horário será interpretado no fuso deste aparelho.</p>
+                  <CommitmentNotificationPreferences
+                    enabled={newCommitmentPushEnabled}
+                    reminderMinutes={newCommitmentReminderMinutes}
+                    onEnabledChange={setNewCommitmentPushEnabled}
+                    onReminderMinutesChange={setNewCommitmentReminderMinutes}
+                  />
                   <button className="button button-primary" type="submit" disabled={!online || actionBusy === 'create'}>
                     {actionBusy === 'create' ? 'Enviando…' : 'Criar combinado'}
                   </button>
@@ -983,7 +1036,7 @@ function App() {
                 realtimeConnected={dashboardRealtimeConnected}
                 refreshKey={conversationRefreshKey}
                 onBack={() => setOpenCommitmentId(null)}
-                onAction={(action) => commitmentAction(openCommitment, action)}
+                onAction={(action, preferences) => commitmentAction(openCommitment, action, preferences)}
                 onRefresh={refreshQuietly}
               />
             ) : openCommitmentId ? (
@@ -1189,7 +1242,7 @@ function App() {
               <h3>Instalar no celular</h3>
               <p><strong>iPhone:</strong> abra este endereço no Safari, toque em Compartilhar → Adicionar à Tela de Início e abra pelo novo ícone.</p>
               <p><strong>Android:</strong> abra no Chrome e use Instalar app ou Adicionar à tela inicial, conforme o menu apresentado.</p>
-              <p>É necessário estar conectado à internet para consultar e alterar combinados. As mensagens são visíveis aos participantes ativos; pessoas adicionadas depois precisam aceitar o convite antes de acessar o histórico. As mensagens não podem ser editadas. As atualizações ao vivo dependem do app aberto e conectado. Ative notificações push no Perfil para receber avisos neste aparelho; eles não são garantidos e este app não é para urgências.</p>
+              <p>É necessário estar conectado à internet para consultar e alterar combinados. As mensagens são visíveis aos participantes ativos; pessoas adicionadas depois precisam aceitar o convite antes de acessar o histórico. As mensagens não podem ser editadas. As atualizações ao vivo dependem do app aberto e conectado. Ative notificações push no Perfil e escolha, em cada conversa, quais avisos e lembretes quer receber; convites iniciais podem chegar antes dessa escolha. A entrega não é garantida e este app não é para urgências.</p>
               <h3>Privacidade no piloto</h3>
               <p>Use apenas combinados cotidianos, não urgentes e de baixo risco. Não inclua informações de saúde ou outros dados sensíveis. Cada contato precisa aceitar o pedido e cada participante aceita explicitamente o combinado. Quem cria um combinado pode adicionar contatos depois; quem aceita vê também as mensagens anteriores. Cada pessoa pode sair pelo botão Sair; para excluir os dados e as contas do piloto, a pessoa responsável pelo projeto deve seguir “Exclusão de dados” no README e remover as contas em Supabase Auth.</p>
               <p>Notificações push são opcionais, dependem do navegador e da conexão e não garantem entrega. A atualização periódica ocorre somente enquanto esta tela estiver visível.</p>

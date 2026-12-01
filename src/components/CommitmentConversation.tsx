@@ -1,21 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   addCommitmentParticipants,
+  cancelCommitmentDueDateProposal,
   loadCommitmentConversation,
+  proposeCommitmentDueDate,
+  respondToCommitmentDueDateProposal,
   respondToCommitmentInvite,
+  respondToCommitmentInviteWithPreferences,
+  saveCommitmentNotificationPreferences,
   sendCommitmentMessage,
+  updateCommitmentDueDateProposal,
 } from '../lib/api'
+import { CommitmentNotificationPreferences } from './CommitmentNotificationPreferences'
 import {
   characterLength,
   displayDate,
   displayTimestamp,
+  localDateTimeValue,
   statusLabels,
   validateChatMessage,
   type Commitment,
+  type CommitmentDeadlineProposal,
   type CommitmentMessage,
+  type CommitmentParticipant,
   type CommitmentParticipantEvent,
   type CommitmentStatusEvent,
   type Contact,
+  type ReminderMinutes,
 } from '../lib/domain'
 import { friendlyError } from '../lib/supabase'
 
@@ -41,13 +52,24 @@ export function CommitmentConversation({
   realtimeConnected: boolean
   refreshKey: number
   onBack: () => void
-  onAction: (action: ConversationAction) => Promise<void>
+  onAction: (
+    action: ConversationAction,
+    preferences?: { pushEnabled: boolean; reminderMinutes: ReminderMinutes[] },
+  ) => Promise<void>
   onRefresh: () => Promise<void>
 }) {
   const [messages, setMessages] = useState<CommitmentMessage[]>([])
   const [events, setEvents] = useState<CommitmentStatusEvent[]>([])
   const [participantEvents, setParticipantEvents] = useState<CommitmentParticipantEvent[]>([])
+  const [deadlineProposals, setDeadlineProposals] = useState<CommitmentDeadlineProposal[]>([])
   const [draft, setDraft] = useState('')
+  const [pushEnabled, setPushEnabled] = useState(false)
+  const [reminderMinutes, setReminderMinutes] = useState<ReminderMinutes[]>([])
+  const [notificationSaving, setNotificationSaving] = useState(false)
+  const [deadlineDraft, setDeadlineDraft] = useState('')
+  const [deadlineEditId, setDeadlineEditId] = useState<string | null>(null)
+  const [deadlineEditDraft, setDeadlineEditDraft] = useState('')
+  const [deadlineBusy, setDeadlineBusy] = useState(false)
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
@@ -73,6 +95,7 @@ export function CommitmentConversation({
       setMessages(conversation.messages)
       setEvents(conversation.events)
       setParticipantEvents(conversation.participantEvents ?? [])
+      setDeadlineProposals(conversation.deadlineProposals ?? [])
       setConversationError('')
     } catch (caught) {
       setConversationError(friendlyError(caught))
@@ -80,6 +103,11 @@ export function CommitmentConversation({
       setLoading(false)
     }
   }, [commitment.id])
+
+  useEffect(() => {
+    setPushEnabled(myParticipant?.push_enabled ?? false)
+    setReminderMinutes(myParticipant?.reminder_minutes ?? [])
+  }, [myParticipant?.push_enabled, myParticipant?.reminder_minutes, myParticipant?.id])
 
   useEffect(() => {
     void refreshConversation()
@@ -104,7 +132,8 @@ export function CommitmentConversation({
     ...messages.map((message) => ({ kind: 'message' as const, item: message, time: message.created_at })),
     ...events.map((event) => ({ kind: 'event' as const, item: event, time: event.created_at })),
     ...participantEvents.map((event) => ({ kind: 'participant-event' as const, item: event, time: event.created_at })),
-  ].sort((a, b) => Date.parse(a.time) - Date.parse(b.time)), [events, messages])
+    ...deadlineProposals.map((proposal) => ({ kind: 'deadline-proposal' as const, item: proposal, time: proposal.updated_at })),
+  ].sort((a, b) => Date.parse(a.time) - Date.parse(b.time)), [deadlineProposals, events, messages, participantEvents])
 
   useEffect(() => {
     timelineEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
@@ -133,9 +162,215 @@ export function CommitmentConversation({
     }
   }
 
+  async function saveNotificationPreferences() {
+    setConversationError('')
+    setNotice('')
+    setNotificationSaving(true)
+    try {
+      await saveCommitmentNotificationPreferences(commitment.id, pushEnabled, reminderMinutes)
+      setNotice('Preferências de notificação salvas.')
+      await onRefresh()
+    } catch (caught) {
+      setConversationError(friendlyError(caught))
+    } finally {
+      setNotificationSaving(false)
+    }
+  }
+
+  async function createDeadlineProposal(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const proposedDate = new Date(deadlineDraft)
+    if (!deadlineDraft || Number.isNaN(proposedDate.getTime()) || proposedDate.getTime() <= Date.now()) {
+      setConversationError('Escolha uma data e horário futuros.')
+      return
+    }
+    setConversationError('')
+    setNotice('')
+    setDeadlineBusy(true)
+    try {
+      await proposeCommitmentDueDate(commitment.id, proposedDate.toISOString())
+      setDeadlineDraft('')
+      setNotice('Proposta de prazo enviada para aprovação dos demais participantes.')
+      await refreshConversation(true)
+      await onRefresh()
+    } catch (caught) {
+      setConversationError(friendlyError(caught))
+    } finally {
+      setDeadlineBusy(false)
+    }
+  }
+
+  async function answerDeadlineProposal(proposal: CommitmentDeadlineProposal, accept: boolean) {
+    setConversationError('')
+    setNotice('')
+    setDeadlineBusy(true)
+    try {
+      await respondToCommitmentDueDateProposal(proposal.id, accept)
+      setNotice(accept ? 'Aprovação registrada.' : 'Proposta rejeitada; o prazo atual foi mantido.')
+      await refreshConversation(true)
+      await onRefresh()
+    } catch (caught) {
+      setConversationError(friendlyError(caught))
+    } finally {
+      setDeadlineBusy(false)
+    }
+  }
+
+  function startEditingDeadlineProposal(proposal: CommitmentDeadlineProposal) {
+    setDeadlineEditDraft(localDateTimeValue(proposal.proposed_due_at))
+    setDeadlineEditId(proposal.id)
+  }
+
+  async function editDeadlineProposal(event: FormEvent<HTMLFormElement>, proposal: CommitmentDeadlineProposal) {
+    event.preventDefault()
+    const proposedDate = new Date(deadlineEditDraft)
+    if (!deadlineEditDraft || Number.isNaN(proposedDate.getTime()) || proposedDate.getTime() <= Date.now()) {
+      setConversationError('Escolha uma data e horário futuros.')
+      return
+    }
+    setConversationError('')
+    setNotice('')
+    setDeadlineBusy(true)
+    try {
+      await updateCommitmentDueDateProposal(proposal.id, proposedDate.toISOString())
+      setDeadlineEditId(null)
+      setDeadlineEditDraft('')
+      setNotice('Proposta editada. As aprovações anteriores foram reiniciadas.')
+      await refreshConversation(true)
+      await onRefresh()
+    } catch (caught) {
+      setConversationError(friendlyError(caught))
+    } finally {
+      setDeadlineBusy(false)
+    }
+  }
+
+  async function withdrawDeadlineProposal(proposal: CommitmentDeadlineProposal) {
+    setConversationError('')
+    setNotice('')
+    setDeadlineBusy(true)
+    try {
+      await cancelCommitmentDueDateProposal(proposal.id)
+      setNotice('Proposta retirada. Você pode criar uma nova.')
+      await refreshConversation(true)
+      await onRefresh()
+    } catch (caught) {
+      setConversationError(friendlyError(caught))
+    } finally {
+      setDeadlineBusy(false)
+    }
+  }
+
+  const pendingDeadlineProposal = deadlineProposals.find((proposal) => proposal.status === 'pending')
+  const activeParticipant = myParticipant?.access_status === 'active'
+  const hasOtherActiveParticipant = participants.some((participant) =>
+    participant.access_status === 'active'
+    && participant.user_id !== null
+    && participant.user_id !== currentUserId,
+  )
+
+  function deadlineProposalCard(proposal: CommitmentDeadlineProposal) {
+    const voterIds = new Set(participants
+      .filter((participant): participant is CommitmentParticipant & { user_id: string } =>
+        participant.access_status === 'active'
+        && participant.user_id !== null
+        && (proposal.proposed_by === null || participant.user_id !== proposal.proposed_by))
+      .map((participant) => participant.user_id))
+    const acceptedCount = proposal.responses.filter((response) =>
+      response.decision === 'accepted' && response.user_id !== null && voterIds.has(response.user_id),
+    ).length
+    const voterCount = voterIds.size
+    const acceptedVoterIds = new Set(proposal.responses
+      .filter((response) => response.decision === 'accepted' && response.user_id !== null && voterIds.has(response.user_id))
+      .map((response) => response.user_id))
+    const pendingVoterNames = participants
+      .filter((participant) => participant.user_id !== null
+        && voterIds.has(participant.user_id)
+        && !acceptedVoterIds.has(participant.user_id))
+      .map((participant) => participant.user_id === currentUserId ? 'Você' : participant.display_name)
+    const myResponse = proposal.responses.find((response) => response.user_id === currentUserId)
+    const canRespond = proposal.status === 'pending'
+      && !isClosed
+      && activeParticipant
+      && proposal.proposed_by !== currentUserId
+      && !myResponse
+    const canWithdraw = proposal.status === 'pending'
+      && !isClosed
+      && (isCreator || proposal.proposed_by === currentUserId)
+    const statusText = proposal.status === 'pending'
+      ? `${acceptedCount} de ${voterCount} aprovações · aguardando os demais`
+      : proposal.status === 'accepted'
+        ? 'Aprovada por todos; prazo atualizado'
+        : proposal.status === 'rejected'
+          ? 'Rejeitada; prazo atual mantido'
+          : 'Retirada; prazo atual mantido'
+
+    return (
+      <article className="deadline-proposal-card" key={`deadline-${proposal.id}`}>
+        <h3>Proposta de prazo · {memberName(proposal.proposed_by)}</h3>
+        <p>Prazo atual: {displayDate(proposal.current_due_at)}</p>
+        <p>Novo prazo proposto: <strong>{displayDate(proposal.proposed_due_at)}</strong></p>
+        <p>{statusText}</p>
+        {proposal.status === 'pending' && pendingVoterNames.length > 0 && (
+          <p>Aguardando aprovação: {pendingVoterNames.join(', ')}</p>
+        )}
+        {myResponse && proposal.status === 'pending' && (
+          <p>Você {myResponse.decision === 'accepted' ? 'aprovou' : 'rejeitou'} esta proposta.</p>
+        )}
+        {canRespond && (
+          <div className="deadline-proposal-actions">
+            <button className="button button-primary" type="button" disabled={deadlineBusy || !navigator.onLine} onClick={() => void answerDeadlineProposal(proposal, true)}>
+              Aprovar prazo
+            </button>
+            <button className="button button-quiet" type="button" disabled={deadlineBusy || !navigator.onLine} onClick={() => void answerDeadlineProposal(proposal, false)}>
+              Rejeitar
+            </button>
+          </div>
+        )}
+        {canWithdraw && (
+          <div className="deadline-proposal-actions">
+            <button className="button button-secondary" type="button" disabled={deadlineBusy || !navigator.onLine} onClick={() => startEditingDeadlineProposal(proposal)}>
+              Editar proposta
+            </button>
+            <button className="button button-quiet" type="button" disabled={deadlineBusy || !navigator.onLine} onClick={() => void withdrawDeadlineProposal(proposal)}>
+              Retirar proposta
+            </button>
+          </div>
+        )}
+        {canWithdraw && deadlineEditId === proposal.id && (
+          <form className="deadline-proposal-form" onSubmit={(event) => void editDeadlineProposal(event, proposal)}>
+            <label htmlFor={`edit-deadline-${proposal.id}`}>Novo prazo proposto
+              <input
+                id={`edit-deadline-${proposal.id}`}
+                type="datetime-local"
+                value={deadlineEditDraft}
+                onChange={(event) => setDeadlineEditDraft(event.currentTarget.value)}
+                required
+              />
+            </label>
+            <p className="field-hint">Editar reinicia todas as aprovações. O prazo só muda depois da aprovação unânime dos demais participantes ativos.</p>
+            <div className="deadline-proposal-actions">
+              <button className="button button-primary" type="submit" disabled={deadlineBusy || !navigator.onLine || !deadlineEditDraft}>
+                {deadlineBusy ? 'Salvando…' : 'Salvar novo prazo'}
+              </button>
+              <button className="button button-quiet" type="button" onClick={() => setDeadlineEditId(null)}>
+                Voltar
+              </button>
+            </div>
+          </form>
+        )}
+        <span className="chat-message-meta">{displayTimestamp(proposal.updated_at)}</span>
+      </article>
+    )
+  }
+
   async function runAction(action: ConversationAction) {
     setConversationError('')
-    await onAction(action)
+    if (action === 'confirm') {
+      await onAction(action, { pushEnabled, reminderMinutes })
+    } else {
+      await onAction(action)
+    }
     await refreshConversation(true)
   }
 
@@ -144,7 +379,11 @@ export function CommitmentConversation({
     setNotice('')
     setSending(true)
     try {
-      await respondToCommitmentInvite(commitment.id, accept)
+      if (accept) {
+        await respondToCommitmentInviteWithPreferences(commitment.id, pushEnabled, reminderMinutes)
+      } else {
+        await respondToCommitmentInvite(commitment.id, false)
+      }
       if (!accept) {
         onBack()
         await onRefresh()
@@ -212,7 +451,7 @@ export function CommitmentConversation({
 
       <div className="conversation-meta">
         <span>{realtimeConnected ? 'Conectado em tempo real' : 'Atualização automática a cada 30 segundos'}</span>
-        <span>Notificações push configuráveis no Perfil</span>
+        <span>Preferências abaixo · push do aparelho no Perfil</span>
       </div>
 
       <div className="group-participants" aria-label="Participantes do combinado">
@@ -249,6 +488,13 @@ export function CommitmentConversation({
         {isAccessInvite ? (
           <div className="join-history-invite">
             <p>Você foi adicionado a este combinado. Ao aceitar, poderá participar e ver as mensagens anteriores.</p>
+            <CommitmentNotificationPreferences
+              enabled={pushEnabled}
+              reminderMinutes={reminderMinutes}
+              onEnabledChange={setPushEnabled}
+              onReminderMinutesChange={setReminderMinutes}
+              disabled={sending}
+            />
             <div className="button-row">
               <button className="button button-primary" type="button" onClick={() => void resolveJoinInvite(true)} disabled={sending || !navigator.onLine}>Aceitar e ver conversa</button>
               <button className="button button-quiet" type="button" onClick={() => void resolveJoinInvite(false)} disabled={sending || !navigator.onLine}>Recusar</button>
@@ -271,7 +517,7 @@ export function CommitmentConversation({
             <strong>{statusLabels[entry.item.to_status]}</strong>
             <time dateTime={entry.item.created_at}>{displayTimestamp(entry.item.created_at)}</time>
           </p>
-        ) : (
+        ) : entry.kind === 'participant-event' ? (
           <p className="status-event" key={`participant-event-${entry.item.id}`}>
             {entry.item.event_type === 'account_deleted'
               ? 'Um participante cancelou sua participação ao excluir a conta.'
@@ -286,12 +532,50 @@ export function CommitmentConversation({
                   : `${memberName(entry.item.subject_id, 'Uma pessoa')} não consegue realizar o combinado`}
             <time dateTime={entry.item.created_at}>{displayTimestamp(entry.item.created_at)}</time>
           </p>
-        ))}
+        ) : deadlineProposalCard(entry.item))}
         {!isAccessInvite && loading && timeline.length === 0 && <p className="empty-copy">Carregando conversa…</p>}
         <div ref={timelineEndRef} />
       </div>
 
       <div className="conversation-controls">
+        {!isAccessInvite && !isClosed && activeParticipant && (
+          <div className="conversation-settings">
+            <CommitmentNotificationPreferences
+              enabled={pushEnabled}
+              reminderMinutes={reminderMinutes}
+              onEnabledChange={setPushEnabled}
+              onReminderMinutesChange={setReminderMinutes}
+              disabled={notificationSaving}
+            />
+            <button
+              className="button button-secondary"
+              type="button"
+              onClick={() => void saveNotificationPreferences()}
+              disabled={notificationSaving || !navigator.onLine}
+            >
+              {notificationSaving ? 'Salvando…' : 'Salvar preferências'}
+            </button>
+          </div>
+        )}
+
+        {!isAccessInvite && !isClosed && activeParticipant && hasOtherActiveParticipant && !pendingDeadlineProposal && (
+          <form className="deadline-proposal-form" onSubmit={(event) => void createDeadlineProposal(event)}>
+            <label htmlFor="proposed-deadline">Propor alteração de prazo
+              <input
+                id="proposed-deadline"
+                type="datetime-local"
+                value={deadlineDraft}
+                onChange={(event) => setDeadlineDraft(event.currentTarget.value)}
+                required
+              />
+            </label>
+            <p className="field-hint">A alteração só vale depois da aprovação de todos os demais participantes ativos. O criador pode retirar propostas pendentes.</p>
+            <button className="button button-secondary" type="submit" disabled={deadlineBusy || !navigator.onLine || !deadlineDraft}>
+              {deadlineBusy ? 'Enviando…' : 'Enviar proposta de prazo'}
+            </button>
+          </form>
+        )}
+
         {statusActions.length > 0 && (
           <div className="conversation-actions">
             {statusActions.map((action) => (
