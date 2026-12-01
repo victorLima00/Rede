@@ -22,3 +22,6 @@ additional_redirect_urls = ["http://localhost:4173", "http://127.0.0.1:4173"]
 [auth.email]
 enable_signup = true
 enable_confirmations = true
+
+[functions.send-push]
+verify_jwt = false

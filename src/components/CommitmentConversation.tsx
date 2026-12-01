@@ -208,7 +208,7 @@ export function CommitmentConversation({
 
       <div className="conversation-meta">
         <span>{realtimeConnected ? 'Conectado em tempo real' : 'Atualização automática a cada 30 segundos'}</span>
-        <span>Sem notificações com o app fechado</span>
+        <span>Notificações push configuráveis no Perfil</span>
       </div>
 
       <div className="group-participants" aria-label="Participantes do combinado">

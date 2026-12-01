@@ -1,6 +1,6 @@
 # Rede
 
-PWA experimental para pessoas transformarem pedidos cotidianos entre contatos em combinados explícitos, individuais ou em grupo. Interface em português, React + TypeScript + Vite, Supabase Auth/Postgres com RLS e Vercel. Não é um app nativo, não envia push e não serve para emergências.
+PWA experimental para pessoas transformarem pedidos cotidianos entre contatos em combinados explícitos, individuais ou em grupo. Interface em português, React + TypeScript + Vite, Supabase Auth/Postgres com RLS e Vercel. Inclui calendário interno, exportação `.ics` e notificações push opcionais após configuração do servidor. Não é um app nativo e não serve para emergências.
 
 > **Piloto:** use somente tarefas entre adultos, não urgentes e de baixo risco. Não inclua dados de saúde, localização, crianças, credenciais ou outras informações sensíveis. Todos os participantes precisam concordar explicitamente com o teste e com o uso dos dados. O serviço não tem garantia de disponibilidade.
 
@@ -16,7 +16,7 @@ Confira versões e eventuais custos/limites atuais diretamente nos fornecedores 
 ## Desenvolvimento local
 
 1. Copie `.env.example` para `.env.local`.
-2. Preencha somente `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY` com os valores públicos do projeto de teste. Obtenha-os no painel do Supabase em Project Settings → API (ou API Keys, conforme a versão do painel).
+2. Preencha `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY` com os valores públicos do projeto de teste. Depois de configurar push, preencha também `VITE_VAPID_PUBLIC_KEY` com a chave pública VAPID. Obtenha os valores do Supabase em Project Settings → API (ou API Keys, conforme a versão do painel).
 3. Na raiz:
 
    ```sh
@@ -47,7 +47,7 @@ npx supabase db reset
 npm run test:db
 ```
 
-Os testes SQL usam pgTAP, identidades descartáveis e rollback. Eles exercitam convites, contatos, participantes múltiplos, respostas individuais, entrada tardia com histórico protegido, isolamento, permissões diretas, perfil, presença, transições do combinado, conversa e busca por conteúdo, participante e data. Não os execute contra um projeto com dados reais.
+Os testes SQL usam pgTAP, identidades descartáveis e rollback. Eles exercitam convites, contatos, participantes múltiplos, respostas individuais, entrada tardia com histórico protegido, isolamento, permissões diretas, perfil, presença, transições do combinado, conversa, busca e fila de notificações push. Não os execute contra um projeto com dados reais.
 
 Verificações de front-end:
 
@@ -77,19 +77,22 @@ Se Docker/Supabase CLI ou as contas de navegador não estiverem disponíveis, os
 ## Banco, autorização e convites
 
 - RLS está habilitada em todas as tabelas. `anon` não lê os dados; um contato só vê combinados dos quais participa. Convites para entrar em um combinado mostram apenas o pedido até o aceite; mensagens e histórico ficam disponíveis após entrar.
-- Em **Meu perfil**, cada pessoa pode editar o nome e a descrição; o e-mail é somente leitura e a troca de senha confirma a senha atual. A descrição só é visível para contatos aceitos. O telefone foi adiado até existir verificação por SMS, e foto de perfil é uma melhoria futura.
+- Em **Meu perfil**, cada pessoa pode editar o nome e a descrição; o e-mail é somente leitura e a troca de senha confirma a senha atual. A descrição só é visível para contatos aceitos. O cadastro de celular está temporariamente desativado; a foto de perfil é uma melhoria futura.
 - A presença online é automática: o app atualiza o status a cada 30 segundos enquanto está aberto, visível e conectado; o servidor considera Offline após 90 segundos sem atualização, e as telas atualizam esse indicador em até 30 segundos. Só contatos aceitos veem o status; o horário exato não é exposto. Não é um indicador de leitura nem garante disponibilidade.
-- Contatos são encontrados por e-mail exato de uma conta cadastrada ou adicionados por link de uso único. A outra pessoa precisa aceitar o pedido. A busca por telefone ainda não está disponível; ela exigirá verificação do número por SMS.
+- Contatos são encontrados por e-mail exato de uma conta cadastrada ou adicionados por link de uso único. A outra pessoa precisa aceitar o pedido. A busca por telefone como contato ainda não está disponível.
 - Um combinado pode incluir vários contatos aceitos. Cada destinatário tem resposta independente; o combinado só pode ser concluído quando todos os participantes ativos confirmam. Somente quem criou pode adicionar contatos depois. Cada novo participante aceita o convite e, ao entrar, recebe acesso às mensagens anteriores.
 - Mensagens e eventos de conversa são imutáveis e enviados por RPC; o banco impede novas mensagens após cancelamento ou conclusão.
 - A busca consulta o texto do combinado e das mensagens; filtros avançados por participante e data local de criação ficam recolhidos no botão “Filtros”. No Histórico, exibe apenas combinados concluídos ou cancelados. Retorna até 1.000 resultados mais recentes; use mais de um filtro se precisar restringir a busca.
 - Inserção/alteração de contatos, convites, participantes e respostas é feita por RPC transacional; não há escrita direta dessas tabelas pela API.
 - Links de contato usam tokens aleatórios de 256 bits, guardados no banco somente como hash SHA-256 e transportados no fragmento `#contato=...`, não na requisição inicial ao servidor. Duram 48 horas e só podem ser aceitos uma vez. Links antigos `#convite=...` continuam aceitos.
 - Mudanças de resposta e estado bloqueiam a linha do combinado; o servidor valida ator, participante, estado anterior e transição. Não confie nos botões da interface como autorização.
-- Supabase Realtime atualiza mensagens e estados enquanto a conversa está aberta e conectada. Ao reconectar ou voltar ao app, o estado é consultado novamente; não há push, indicador de leitura ou garantia de entrega.
+- Supabase Realtime atualiza mensagens e estados enquanto a conversa está aberta e conectada. Push é opcional por aparelho, usa avisos genéricos sem conteúdo da conversa e requer a configuração descrita abaixo; a entrega não é garantida.
+- Os combinados com prazo aparecem no calendário mensal da página Combinados e podem ser abertos pela data. A exportação `.ics` inclui o texto de até 1.000 itens pendentes e confirmados; importe-a somente em calendário de confiança. Exportar não sincroniza alterações futuras.
+- Push usa uma tabela de inscrições protegida por RLS e uma fila privada no servidor. Mensagens, mudanças de status, convites/participantes e lembretes a 24 horas, 1 hora e 15 minutos podem gerar avisos aos outros participantes, nunca ao autor da ação. O conteúdo do combinado e das mensagens não é enviado na notificação.
+- Um Edge Function processa a fila e os lembretes uma vez por minuto. Se o agendador ou o provedor push estiver indisponível, pode haver atraso ou perda de aviso; o app continua dependendo do Supabase e de conexão para consultar os dados.
 - A migração não consegue reconstruir mudanças de estado anteriores à instalação do histórico; somente mudanças posteriores ficam na linha do tempo.
-- O service worker precacheia apenas arquivos estáticos locais. Não há cache em runtime de dados, respostas Supabase, sessões ou convites; não há fila offline.
-- Nenhum sistema de analytics, anúncios, fonte web externa, localização ou push está instalado.
+- O service worker precacheia arquivos estáticos locais e registra o handler de push; não há cache em runtime de dados, respostas Supabase, sessões ou convites, nem fila offline.
+- Nenhum sistema de analytics, anúncios, fonte web externa ou localização está instalado.
 
 ## Configuração do Supabase de produção
 
@@ -105,6 +108,39 @@ Faça isso em um projeto dedicado ao piloto, sem registros pessoais de produçã
 6. Use o fluxo de recuperação/confirmação para enviar e receber e-mail de teste antes do piloto. Sem SMTP próprio confirmado, o fluxo por e-mail não está pronto. Não desligue confirmação para contornar falha de entrega.
 7. Cadastre somente os domínios públicos/redirects estritamente necessários. A chave publicável aparece no navegador e não substitui RLS.
 
+### Calendário e notificações push
+
+O calendário interno funciona com os combinados carregados pelo app e exporta um arquivo `.ics`; a exportação é manual e não é uma sincronização bidirecional. Para push com o app fechado, é necessária configuração explícita no Supabase e na Vercel:
+
+1. Gere um par VAPID em ambiente confiável, por exemplo com `npx web-push generate-vapid-keys`. Mantenha a chave privada fora do repositório, do navegador e dos logs. Cadastre a chave pública como `VITE_VAPID_PUBLIC_KEY` nos ambientes de build da Vercel; para desenvolvimento, use-a em `.env.local`.
+2. Em Supabase → Edge Function Secrets, configure `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (um `mailto:` válido ou URL de contato) e `PUSH_DISPATCH_SECRET` (segredo aleatório forte). Use o mesmo par VAPID no cliente e no servidor. `SUPABASE_URL` e as chaves secret do projeto são fornecidas pelo runtime; a chave secret/service role nunca deve ser publicada no cliente.
+3. Revise a migração `20261202000100_push_notifications.sql` antes de aplicá-la ao projeto correto, conforme o procedimento acima. Ela cria a fila, as permissões e o RPC de lembretes. Nenhuma migração remota é aplicada por este repositório.
+4. Publique a função com a CLI autenticada localmente: `npx supabase functions deploy send-push`. A função desativa a verificação JWT padrão e exige o cabeçalho `x-push-dispatch-secret`; mantenha esse valor somente nos Edge Function Secrets e no Supabase Vault.
+5. Habilite as extensões `pg_cron`, `pg_net` e Vault no projeto. Pela interface Vault do Dashboard, crie os secrets nomeados `push_function_url` (URL da Edge Function), `push_api_key` (chave publicável do projeto) e `push_dispatch_secret` (o mesmo segredo configurado na Edge Function). A função valida o segredo de despacho; não use a chave secret/service role no agendador. Não insira valores secretos em consultas SQL nem no histórico do editor. Depois, no SQL Editor, agende a invocação a cada minuto:
+
+   ```sql
+   select cron.schedule(
+     'rede-send-push-every-minute',
+     '* * * * *',
+     $$
+     select net.http_post(
+       url := (select decrypted_secret from vault.decrypted_secrets where name = 'push_function_url'),
+       headers := jsonb_build_object(
+         'Content-Type', 'application/json',
+         'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'push_api_key'),
+         'x-push-dispatch-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'push_dispatch_secret')
+       ),
+       body := '{}'::jsonb
+     );
+     $$
+   );
+   ```
+
+   O SQL consulta apenas os nomes dos secrets no Vault; não salve segredos ou URLs com dados sensíveis no Git/chat. O `pg_net` mantém os cabeçalhos na fila da requisição até o envio: restrinja o acesso às tabelas de fila a funções administrativas confiáveis. Revise a agenda e faça um teste controlado antes do piloto.
+6. Faça novo build da Vercel com `VITE_VAPID_PUBLIC_KEY`, publique apenas com aprovação e instale/abra a PWA por HTTPS. Em **Perfil → Notificações neste aparelho**, cada pessoa ativa a permissão individualmente. iPhone exige app adicionado à Tela de Início e iOS 16.4 ou posterior; navegadores sem Push API não oferecem essa opção.
+
+Se configuração VAPID, segredo, migração ou agendador não estiverem completos, o cadastro de push não deve ser ativado. Push não substitui a atualização em tempo real, o e-mail, nem garante entrega.
+
 ## Configuração e publicação na Vercel
 
 1. Crie um repositório privado no provedor Git escolhido, revise os arquivos e segredos e publique o código com a conta responsável. A pasta foi criada sem remoto Git existente; não há publicação ou push realizado por este trabalho.
@@ -112,6 +148,7 @@ Faça isso em um projeto dedicado ao piloto, sem registros pessoais de produçã
 3. Cadastre em Project → Settings → Environment Variables, para os ambientes que realmente usará:
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_PUBLISHABLE_KEY`
+   - `VITE_VAPID_PUBLIC_KEY` (somente se push estiver configurado; chave pública)
    - Opcional: `VITE_SUPPORT_CONTACT` (somente contato escolhido e autorizado pelo responsável; vazio por padrão).
 
    Use somente os valores publicáveis do projeto certo. Não cadastre senha de banco, SMTP, service role ou tokens de administração. A Vercel injeta as variáveis apenas em novos builds.
@@ -130,7 +167,7 @@ A barra flutuante inferior navega entre Combinados, Histórico, Contatos e Perfi
 2. Entre em cada aparelho com uma conta própria e confirme cada endereço de e-mail. Pode ser necessário entrar de novo na versão instalada.
 3. Siga a lista completa da especificação: convite, confirmar, recusar, mudar confirmado para “Não consigo”, cancelar, sincronizar, ficar offline/voltar, terceira conta, convite usado e logout.
 4. Registre modelo do aparelho, versão do sistema, navegador, data, resultado e falhas. Não inclua e-mails, tokens ou texto pessoal nos registros.
-5. Feche os apps: nenhum aviso automático será enviado. Cada pessoa precisa abrir/atualizar o app para consultar o estado. Isso não comprova entrega nem execução do combinado.
+5. Teste separadamente as notificações push, se configuradas, com o app fechado e permissão concedida. Um aviso não comprova entrega nem execução do combinado.
 
 ## Privacidade e exclusão de dados
 
@@ -154,9 +191,10 @@ As chaves estrangeiras removem registros dependentes, mas um combinado criado em
 ## Limitações conhecidas do primeiro piloto
 
 - Conversa de texto limitada a 500 caracteres por mensagem; sem edição/exclusão de mensagens, anexos, indicador de digitação, confirmação de leitura, funcionamento offline ou garantia de entrega/execução.
-- Contatos são encontrados por e-mail exato ou link; busca por telefone e verificação por SMS ainda não estão implementadas.
+- Contatos são encontrados por e-mail exato ou link; busca por telefone como contato não está implementada. O cadastro de celular está temporariamente desativado.
 - Cada pessoa responde individualmente. Quem cria o combinado é a única pessoa que pode adicionar novos participantes depois; o participante precisa aceitar antes de ver o histórico anterior.
-- Atualizações em tempo real só enquanto o app estiver aberto e conectado; não há push.
+- Atualizações em tempo real só enquanto o app estiver aberto e conectado. Push é opcional, depende da configuração e da permissão em cada aparelho e não garante entrega.
+- O calendário interno e a exportação `.ics` não sincronizam alterações de volta de calendários externos; a lista/exportação considera até 1.000 prazos.
 - Consulta automática a cada 30 segundos apenas enquanto a tela estiver visível; Atualizar busca o estado confirmado pelo servidor.
 - O histórico apresenta até os 100 combinados mais recentes.
 - A busca pode retornar até 1.000 combinados por consulta.
@@ -173,4 +211,4 @@ As chaves estrangeiras removem registros dependentes, mas um combinado criado em
 - [ ] Build/testes, endereço HTTPS e redirects verificados.
 - [ ] Aprovação explícita para publicar produção.
 - [ ] Fluxo real testado nos dois celulares e terceira conta recusada.
-- [ ] Expectativas sobre ausência de push, internet e urgências explicadas.
+- [ ] Limitações de push, internet e urgências explicadas.

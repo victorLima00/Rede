@@ -7,7 +7,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'prompt',
-      includeAssets: ['rede-icon.svg', 'apple-touch-icon.png'],
+      includeAssets: ['rede-icon.svg', 'apple-touch-icon.png', 'push-handler.js'],
       manifest: {
         name: 'Rede — combinados claros',
         short_name: 'Rede',
@@ -23,6 +23,7 @@ export default defineConfig({
         ],
       },
       workbox: {
+        importScripts: ['/push-handler.js'],
         navigateFallback: 'index.html',
         runtimeCaching: [],
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],

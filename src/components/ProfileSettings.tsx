@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { changeMyPassword, saveMyProfile } from '../lib/api'
+import { PushSettings } from './PushSettings'
 import { characterLength, type UserProfile } from '../lib/domain'
 import { friendlyError } from '../lib/supabase'
 
@@ -131,7 +132,7 @@ export function ProfileSettings({
             <small>Atualizado automaticamente enquanto você usa o app.</small>
           </div>
           {presenceError && <p className="message message-error" role="alert">Não foi possível atualizar seu status: {presenceError}</p>}
-          <p className="field-hint">O telefone será incluído quando houver verificação por SMS. A foto de perfil ficará disponível futuramente.</p>
+          <p className="field-hint">A foto de perfil ficará disponível futuramente.</p>
           {profileError && <p className="message message-error" role="alert">{profileError}</p>}
           {profileNotice && <p className="message message-notice" role="status">{profileNotice}</p>}
           <button className="button button-primary" type="submit" disabled={!online || savingProfile}>
@@ -139,6 +140,15 @@ export function ProfileSettings({
           </button>
         </form>
       </section>
+
+      <section className="panel phone-panel" aria-labelledby="phone-title">
+        <p className="eyebrow">TEMPORARIAMENTE INDISPONÍVEL</p>
+        <h2 id="phone-title">Número de celular</h2>
+        <p className="field-hint">O cadastro será reativado quando a confirmação de telefone estiver disponível sem SMS pago.</p>
+        <button className="button button-quiet" type="button" disabled>Indisponível temporariamente</button>
+      </section>
+
+      <PushSettings online={online} />
 
       <section className="panel password-panel" aria-labelledby="password-title">
         <p className="eyebrow">SEGURANÇA</p>

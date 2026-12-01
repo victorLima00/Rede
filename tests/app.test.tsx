@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
     subscribe: vi.fn(),
   },
   loadDashboard: vi.fn(),
+  loadCalendarCommitments: vi.fn(),
+  loadCommitmentById: vi.fn(),
   loadCommitmentConversation: vi.fn(),
   sendCommitmentMessage: vi.fn(),
   createCommitment: vi.fn(),
@@ -29,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   respondToCommitmentInvite: vi.fn(),
   searchCommitments: vi.fn(),
   saveMyProfile: vi.fn(),
+  savePushSubscription: vi.fn(),
+  removePushSubscription: vi.fn(),
   changeMyPassword: vi.fn(),
   touchMyPresence: vi.fn(),
 }))
@@ -48,6 +52,8 @@ vi.mock('../src/lib/supabase', () => ({
 
 vi.mock('../src/lib/api', () => ({
   loadDashboard: mocks.loadDashboard,
+  loadCalendarCommitments: mocks.loadCalendarCommitments,
+  loadCommitmentById: mocks.loadCommitmentById,
   loadCommitmentConversation: mocks.loadCommitmentConversation,
   sendCommitmentMessage: mocks.sendCommitmentMessage,
   createCommitment: mocks.createCommitment,
@@ -59,6 +65,8 @@ vi.mock('../src/lib/api', () => ({
   respondToCommitmentInvite: mocks.respondToCommitmentInvite,
   searchCommitments: mocks.searchCommitments,
   saveMyProfile: mocks.saveMyProfile,
+  savePushSubscription: mocks.savePushSubscription,
+  removePushSubscription: mocks.removePushSubscription,
   changeMyPassword: mocks.changeMyPassword,
   touchMyPresence: mocks.touchMyPresence,
   acceptInvite: vi.fn(),
@@ -74,7 +82,10 @@ vi.mock('virtual:pwa-register/react', () => ({
 }))
 
 const signedInSession = {
-  user: { id: 'user-test-1', email: 'person@example.invalid' },
+  user: {
+    id: 'user-test-1',
+    email: 'person@example.invalid',
+  },
   access_token: 'test-token',
   refresh_token: 'test-refresh',
   token_type: 'bearer',
@@ -93,6 +104,7 @@ describe('App feedback and authentication states', () => {
     mocks.realtimeChannel.subscribe.mockReturnValue(mocks.realtimeChannel)
     mocks.auth.signInWithPassword.mockResolvedValue({ error: null })
     mocks.loadDashboard.mockResolvedValue({ space: null, contacts: [], contactRequests: [], commitments: [], latestMessages: [] })
+    mocks.loadCalendarCommitments.mockResolvedValue([])
     mocks.loadCommitmentConversation.mockResolvedValue({ messages: [], events: [], participantEvents: [] })
     mocks.sendCommitmentMessage.mockResolvedValue(undefined)
     mocks.createCommitment.mockResolvedValue('commitment-created')
@@ -108,6 +120,8 @@ describe('App feedback and authentication states', () => {
     mocks.respondToCommitmentInvite.mockResolvedValue(undefined)
     mocks.searchCommitments.mockResolvedValue([])
     mocks.saveMyProfile.mockResolvedValue(undefined)
+    mocks.savePushSubscription.mockResolvedValue(undefined)
+    mocks.removePushSubscription.mockResolvedValue(undefined)
     mocks.changeMyPassword.mockResolvedValue(undefined)
     mocks.touchMyPresence.mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
@@ -161,6 +175,29 @@ describe('App feedback and authentication states', () => {
     expect(mocks.changeMyPassword).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps phone registration temporarily disabled', async () => {
+    mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
+    mocks.loadDashboard.mockResolvedValue({
+      space: {
+        id: 'space-test',
+        name: 'Meu espaço',
+        created_by: 'user-test-1',
+        members: [{ user_id: 'user-test-1', display_name: 'Pessoa A', joined_at: '' }],
+      },
+      profile: { display_name: 'Pessoa A', description: '' },
+      contacts: [],
+      contactRequests: [],
+      commitments: [],
+      latestMessages: [],
+    })
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Perfil' }))
+    expect(await screen.findByRole('heading', { name: 'Número de celular' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Indisponível temporariamente' })).toBeDisabled()
+    expect(screen.queryByLabelText('Celular')).not.toBeInTheDocument()
+  })
+
   it('switches between the four primary pages from the bottom navigation', async () => {
     mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
     render(<App />)
@@ -175,6 +212,44 @@ describe('App feedback and authentication states', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Histórico' }))
     expect(screen.getByRole('heading', { name: 'Histórico', level: 1 })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Histórico' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('opens a scheduled commitment from the calendar', async () => {
+    const commitment = {
+      id: '30000000-0000-4000-8000-000000000001',
+      space_id: 'space-test',
+      creator_id: 'user-test-1',
+      recipient_id: 'user-test-2',
+      body: 'Levar a chave',
+      due_at: new Date().toISOString(),
+      status: 'pending' as const,
+      last_action_by: 'user-test-1',
+      last_action_at: new Date().toISOString(),
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      participants: [],
+    }
+    mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
+    mocks.loadDashboard.mockResolvedValue({
+      space: {
+        id: 'space-test',
+        name: 'Meu espaço',
+        created_by: 'user-test-1',
+        members: [{ user_id: 'user-test-1', display_name: 'Pessoa A', joined_at: '' }],
+      },
+      profile: { display_name: 'Pessoa A', description: '' },
+      contacts: [],
+      contactRequests: [],
+      commitments: [],
+      latestMessages: [],
+    })
+    mocks.loadCalendarCommitments.mockResolvedValue([commitment])
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Calendário' }))
+    expect(await screen.findByRole('heading', { name: 'Calendário' })).toBeVisible()
+    fireEvent.click(await screen.findByRole('button', { name: /Levar a chave/ }))
+    expect(await screen.findByLabelText('Conversa: Levar a chave')).toBeVisible()
   })
 
   it('shows the signed-out screen and a generic sign-in error', async () => {
@@ -379,6 +454,54 @@ describe('App feedback and authentication states', () => {
     const preview = await screen.findByRole('button', { name: 'Abrir conversa: Buscar o pacote na portaria' })
     expect(preview).toHaveTextContent('Combinado: Buscar o pacote na portaria')
     expect(preview).toHaveTextContent('Rachel Cáceres: Pode')
+  })
+
+  it('keeps cancelled commitments out of the active inbox even when a participant is pending', async () => {
+    mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
+    mocks.loadDashboard.mockResolvedValue({
+      space: {
+        id: 'space-test',
+        name: 'Nosso espaço',
+        created_by: 'user-test-2',
+        members: [
+          { user_id: 'user-test-1', display_name: 'Pessoa A', joined_at: '2026-12-01T10:00:00Z' },
+          { user_id: 'user-test-2', display_name: 'Rachel Cáceres', joined_at: '2026-12-01T10:01:00Z' },
+        ],
+      },
+      commitments: [{
+        id: 'commitment-cancelled-pending',
+        space_id: 'space-test',
+        creator_id: 'user-test-2',
+        recipient_id: 'user-test-1',
+        body: 'Combinado cancelado',
+        due_at: null,
+        status: 'cancelled',
+        last_action_by: 'user-test-2',
+        last_action_at: '2026-12-01T11:50:00Z',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-01T11:50:00Z',
+        participants: [{
+          commitment_id: 'commitment-cancelled-pending',
+          user_id: 'user-test-1',
+          role: 'recipient',
+          access_status: 'active',
+          response_status: 'pending',
+          added_by: 'user-test-2',
+          added_at: '2026-12-01T10:00:00Z',
+          joined_at: '2026-12-01T10:00:00Z',
+          display_name: 'Pessoa A',
+        }],
+      }],
+      latestMessages: [],
+    })
+    render(<App />)
+
+    await screen.findByRole('heading', { name: 'Combinados em andamento' })
+    expect(screen.queryByRole('heading', { name: /Precisa da sua resposta/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Seus novos combinados e conversas aparecerão aqui.')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: /Histórico/ }))
+    expect(await screen.findByRole('button', { name: 'Abrir conversa: Combinado cancelado' })).toBeVisible()
   })
 
   it('searches commitments and filters history results to completed commitments', async () => {

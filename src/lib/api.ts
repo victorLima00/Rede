@@ -186,11 +186,81 @@ export async function loadDashboard(userId: string): Promise<{
   }
 }
 
+export async function loadCalendarCommitments(userId: string): Promise<Commitment[]> {
+  const db = client()
+  const { data: participantRows, error: participantError } = await db
+    .from('commitment_participants')
+    .select('commitment_id')
+    .eq('user_id', userId)
+    .eq('access_status', 'active')
+    .limit(1000)
+  if (participantError) throw participantError
+  const commitmentIds = [...new Set((participantRows ?? []).map((row) => row.commitment_id))]
+  if (commitmentIds.length === 0) return []
+
+  const { data, error } = await db
+    .from('commitments')
+    .select('id,space_id,creator_id,recipient_id,body,due_at,status,last_action_by,last_action_at,created_at,updated_at')
+    .in('id', commitmentIds)
+    .not('due_at', 'is', null)
+    .in('status', ['pending', 'confirmed'])
+    .order('due_at', { ascending: true })
+    .limit(1000)
+  if (error) throw error
+
+  const participantsByCommitment = await loadParticipants((data ?? []).map((commitment) => commitment.id))
+  return (data ?? []).map((commitment) => ({
+    ...commitment,
+    participants: participantsByCommitment.get(commitment.id) ?? [],
+  })) as Commitment[]
+}
+
+export async function loadCommitmentById(commitmentId: string): Promise<Commitment> {
+  const { data, error } = await client()
+    .from('commitments')
+    .select('id,space_id,creator_id,recipient_id,body,due_at,status,last_action_by,last_action_at,created_at,updated_at')
+    .eq('id', commitmentId)
+    .single()
+  if (error) throw error
+
+  const participantsByCommitment = await loadParticipants([commitmentId])
+  return {
+    ...data,
+    participants: participantsByCommitment.get(commitmentId) ?? [],
+  } as Commitment
+}
+
 export async function saveMyProfile(displayName: string, description: string): Promise<void> {
   const { error } = await client().rpc('save_my_profile', {
     p_display_name: displayName,
     p_description: description,
   })
+  if (error) throw error
+}
+
+export async function savePushSubscription(subscription: {
+  endpoint: string
+  p256dh: string
+  auth: string
+}): Promise<void> {
+  const db = client()
+  const { data: userData, error: userError } = await db.auth.getUser()
+  if (userError) throw userError
+  if (!userData.user) throw new Error('Sua sessão expirou. Entre novamente para ativar notificações.')
+  const { error } = await db.from('push_subscriptions').upsert({
+    user_id: userData.user.id,
+    endpoint: subscription.endpoint,
+    p256dh: subscription.p256dh,
+    auth: subscription.auth,
+  }, { onConflict: 'endpoint' })
+  if (error) throw error
+}
+
+export async function removePushSubscription(endpoint: string): Promise<void> {
+  const { error } = await client()
+    .from('push_subscriptions')
+    .delete()
+    .eq('endpoint', endpoint)
   if (error) throw error
 }
 

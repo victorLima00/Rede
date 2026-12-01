@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import type { Session } from '@supabase/supabase-js'
+import { CommitmentCalendar } from './components/CommitmentCalendar'
 import { CommitmentConversation } from './components/CommitmentConversation'
 import { ProfileSettings } from './components/ProfileSettings'
 import {
@@ -10,6 +11,8 @@ import {
   createContactInvite,
   createCommitment,
   createSpace,
+  loadCalendarCommitments,
+  loadCommitmentById,
   loadDashboard,
   manageCommitment,
   requestContactByEmail,
@@ -81,6 +84,10 @@ function App() {
   const [actionBusy, setActionBusy] = useState<string | null>(null)
   const [showCreateSpace, setShowCreateSpace] = useState(false)
   const [showCommitmentForm, setShowCommitmentForm] = useState(false)
+  const [calendarView, setCalendarView] = useState(false)
+  const [calendarCommitments, setCalendarCommitments] = useState<Commitment[]>([])
+  const [calendarLoading, setCalendarLoading] = useState(false)
+  const [calendarError, setCalendarError] = useState('')
   const [openCommitmentId, setOpenCommitmentId] = useState<string | null>(null)
   const [dashboardRealtimeConnected, setDashboardRealtimeConnected] = useState(false)
   const [presenceError, setPresenceError] = useState('')
@@ -88,6 +95,8 @@ function App() {
   const [conversationRefreshKey, setConversationRefreshKey] = useState(0)
   const refreshInFlight = useRef(false)
   const searchRequestRef = useRef(0)
+  const deepLinkAttempted = useRef<string | null>(null)
+  const activeUserIdRef = useRef<string | undefined>(undefined)
   const userId = session?.user.id
   const {
     needRefresh: [needRefresh],
@@ -100,6 +109,7 @@ function App() {
     }
     supabase.auth.getSession().then(({ data, error: sessionError }) => {
       if (sessionError) setError('Não foi possível verificar sua sessão. Atualize a página.')
+      activeUserIdRef.current = data.session?.user.id
       setSession(data.session)
       setAuthReady(true)
     }).catch(() => {
@@ -107,6 +117,7 @@ function App() {
       setAuthReady(true)
     })
     const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      activeUserIdRef.current = nextSession?.user.id
       setSession(nextSession)
       if (event === 'PASSWORD_RECOVERY') setRecoveryMode(true)
       if (!nextSession) {
@@ -126,6 +137,10 @@ function App() {
         setSearchResults(null)
         setLastUpdated(null)
         setOpenCommitmentId(null)
+        deepLinkAttempted.current = null
+        setCalendarView(false)
+        setCalendarCommitments([])
+        setCalendarError('')
       }
     })
     return () => data.subscription.unsubscribe()
@@ -187,6 +202,43 @@ function App() {
   }, [userId, refresh])
 
   useEffect(() => {
+    const url = new URL(window.location.href)
+    const commitmentId = url.searchParams.get('commitment')
+    if (!commitmentId || !userId || !lastUpdated) return
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(commitmentId)) {
+      url.searchParams.delete('commitment')
+      window.history.replaceState(window.history.state, '', url)
+      return
+    }
+    if (deepLinkAttempted.current === commitmentId) return
+    const target = commitments.find((commitment) => commitment.id === commitmentId)
+    deepLinkAttempted.current = commitmentId
+    const openCommitment = (commitment: Commitment) => {
+      if (activeUserIdRef.current !== userId) return
+      setCommitments((current) => current.some((item) => item.id === commitment.id)
+        ? current
+        : [commitment, ...current])
+      setActivePage('commitments')
+      setOpenCommitmentId(commitment.id)
+      url.searchParams.delete('commitment')
+      window.history.replaceState(window.history.state, '', url)
+    }
+
+    if (target) {
+      openCommitment(target)
+      return
+    }
+    void loadCommitmentById(commitmentId)
+      .then(openCommitment)
+      .catch((caught) => {
+        if (activeUserIdRef.current !== userId) return
+        setError(friendlyError(caught))
+        url.searchParams.delete('commitment')
+        window.history.replaceState(window.history.state, '', url)
+      })
+  }, [commitments, lastUpdated, userId])
+
+  useEffect(() => {
     if (!userId) return
     let cancelled = false
     const heartbeat = async () => {
@@ -215,6 +267,26 @@ function App() {
       window.removeEventListener('online', handleOnline)
     }
   }, [userId])
+
+  useEffect(() => {
+    if (!userId || activePage !== 'commitments' || !calendarView) return
+    let cancelled = false
+    setCalendarLoading(true)
+    setCalendarError('')
+    loadCalendarCommitments(userId)
+      .then((items) => {
+        if (!cancelled) setCalendarCommitments(items)
+      })
+      .catch((caught) => {
+        if (!cancelled) setCalendarError(friendlyError(caught))
+      })
+      .finally(() => {
+        if (!cancelled) setCalendarLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activePage, calendarView, lastUpdated, userId])
 
   useEffect(() => {
     const db = supabase
@@ -638,8 +710,9 @@ function App() {
 
   const needsResponse = commitments.filter((item) => {
     const mine = item.participants?.find((participant) => participant.user_id === session.user.id)
-    return mine?.access_status === 'invited'
-      || (mine?.role === 'recipient' && mine.access_status === 'active' && mine.response_status === 'pending')
+    return ['pending', 'confirmed', 'declined'].includes(item.status)
+      && (mine?.access_status === 'invited'
+        || (mine?.role === 'recipient' && mine.access_status === 'active' && mine.response_status === 'pending'))
   })
   const needsResponseIds = new Set(needsResponse.map((item) => item.id))
   const active = commitments.filter(
@@ -689,13 +762,26 @@ function App() {
             <h1>{pageTitle}</h1>
           </div>
           <div className="page-actions">
-            {activePage === 'commitments' && !openCommitmentId && contacts.length > 0 && (
+            {activePage === 'commitments' && space && !openCommitmentId && contacts.length > 0 && (
               <button
                 className="button button-primary"
                 type="button"
                 onClick={() => setShowCommitmentForm((shown) => !shown)}
               >
                 {showCommitmentForm ? 'Fechar' : 'Novo combinado'}
+              </button>
+            )}
+            {activePage === 'commitments' && space && !openCommitmentId && (
+              <button
+                className="button button-quiet"
+                type="button"
+                aria-pressed={calendarView}
+                onClick={() => {
+                  setShowCommitmentForm(false)
+                  setCalendarView((shown) => !shown)
+                }}
+              >
+                {calendarView ? 'Ver combinados' : 'Calendário'}
               </button>
             )}
             <button className="button button-quiet refresh-button" type="button" onClick={() => void refresh()} disabled={loadingData}>
@@ -848,7 +934,7 @@ function App() {
             </section>
             )}
 
-            {activePage === 'commitments' && showCommitmentForm && contacts.length > 0 && (
+            {activePage === 'commitments' && showCommitmentForm && !calendarView && contacts.length > 0 && (
               <section className="panel form-panel">
                 <h2>Novo combinado</h2>
                 <form onSubmit={(event) => void createNewCommitment(event)}>
@@ -890,6 +976,18 @@ function App() {
               />
             ) : openCommitmentId ? (
               <section className="panel conversation-loading" role="status">Carregando combinado…</section>
+            ) : activePage === 'commitments' && calendarView ? (
+              <CommitmentCalendar
+                commitments={calendarCommitments}
+                loading={calendarLoading}
+                error={calendarError}
+                onOpen={(commitment) => {
+                  setCommitments((current) => current.some((item) => item.id === commitment.id)
+                    ? current
+                    : [commitment, ...current])
+                  setOpenCommitmentId(commitment.id)
+                }}
+              />
             ) : (
               <>
                 <section className="panel search-panel" role="search" aria-label="Buscar combinados">
@@ -1079,10 +1177,10 @@ function App() {
               <h3>Instalar no celular</h3>
               <p><strong>iPhone:</strong> abra este endereço no Safari, toque em Compartilhar → Adicionar à Tela de Início e abra pelo novo ícone.</p>
               <p><strong>Android:</strong> abra no Chrome e use Instalar app ou Adicionar à tela inicial, conforme o menu apresentado.</p>
-              <p>É necessário estar conectado à internet para consultar e alterar combinados. As mensagens são visíveis aos participantes ativos; pessoas adicionadas depois precisam aceitar o convite antes de acessar o histórico. As mensagens não podem ser editadas. As atualizações ao vivo dependem do app aberto e conectado; não há notificações com o app fechado. Este app não é para urgências.</p>
+              <p>É necessário estar conectado à internet para consultar e alterar combinados. As mensagens são visíveis aos participantes ativos; pessoas adicionadas depois precisam aceitar o convite antes de acessar o histórico. As mensagens não podem ser editadas. As atualizações ao vivo dependem do app aberto e conectado. Ative notificações push no Perfil para receber avisos neste aparelho; eles não são garantidos e este app não é para urgências.</p>
               <h3>Privacidade no piloto</h3>
               <p>Use apenas combinados cotidianos, não urgentes e de baixo risco. Não inclua informações de saúde ou outros dados sensíveis. Cada contato precisa aceitar o pedido e cada participante aceita explicitamente o combinado. Quem cria um combinado pode adicionar contatos depois; quem aceita vê também as mensagens anteriores. Cada pessoa pode sair pelo botão Sair; para excluir os dados e as contas do piloto, a pessoa responsável pelo projeto deve seguir “Exclusão de dados” no README e remover as contas em Supabase Auth.</p>
-              <p>Sem push ou garantia de disponibilidade. A atualização periódica ocorre somente enquanto esta tela estiver visível.</p>
+              <p>Notificações push são opcionais, dependem do navegador e da conexão e não garantem entrega. A atualização periódica ocorre somente enquanto esta tela estiver visível.</p>
               {import.meta.env.VITE_SUPPORT_CONTACT && <p>Suporte: {import.meta.env.VITE_SUPPORT_CONTACT}</p>}
             </div>
           </details>
