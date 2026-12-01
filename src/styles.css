@@ -160,6 +160,8 @@ input::placeholder, textarea::placeholder { color: #939b95; }
 .preview-topline strong { overflow: hidden; font-size: .9rem; text-overflow: ellipsis; white-space: nowrap; }
 .preview-topline time, .preview-bottomline > span:last-child { color: var(--muted); font-size: .69rem; white-space: nowrap; }
 .preview-snippet { overflow: hidden; color: var(--muted); font-size: .82rem; text-overflow: ellipsis; white-space: nowrap; }
+.preview-snippet strong { color: var(--ink); }
+.preview-last-message { overflow: hidden; color: var(--muted); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
 .preview-bottomline .status-pill { width: fit-content; }
 .preview-chevron { color: #8d9891; font-size: 1.4rem; }
 .conversation-panel { overflow: hidden; margin-top: 1rem; border: 1px solid var(--line); border-radius: 20px; background: var(--paper); box-shadow: 0 8px 26px rgba(34, 50, 45, .045); }

@@ -171,6 +171,47 @@ describe('App feedback and authentication states', () => {
     })
   })
 
+  it('keeps the original commitment visible in history alongside its latest message', async () => {
+    mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
+    mocks.loadDashboard.mockResolvedValue({
+      space: {
+        id: 'space-test',
+        name: 'Nosso espaço',
+        created_by: 'user-test-1',
+        members: [
+          { user_id: 'user-test-1', display_name: 'Pessoa A', joined_at: '2026-12-01T10:00:00Z' },
+          { user_id: 'user-test-2', display_name: 'Rachel Cáceres', joined_at: '2026-12-01T10:01:00Z' },
+        ],
+      },
+      commitments: [{
+        id: 'commitment-cancelled',
+        space_id: 'space-test',
+        creator_id: 'user-test-1',
+        recipient_id: 'user-test-2',
+        body: 'Buscar o pacote na portaria',
+        due_at: null,
+        status: 'cancelled',
+        last_action_by: 'user-test-1',
+        last_action_at: '2026-12-01T11:50:00Z',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-01T11:50:00Z',
+      }],
+      latestMessages: [{
+        id: 'message-latest',
+        commitment_id: 'commitment-cancelled',
+        sender_id: 'user-test-2',
+        body: 'Pode',
+        created_at: '2026-12-01T11:49:00Z',
+      }],
+    })
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /Histórico \(1\)/ }))
+    const preview = await screen.findByRole('button', { name: 'Abrir conversa: Buscar o pacote na portaria' })
+    expect(preview).toHaveTextContent('Combinado: Buscar o pacote na portaria')
+    expect(preview).toHaveTextContent('Rachel Cáceres: Pode')
+  })
+
   it('searches commitment text and applies the selected participant and creation-date range', async () => {
     mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
     const commitment = {

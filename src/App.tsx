@@ -866,9 +866,9 @@ function CommitmentPreview({
 }) {
   const isRecipient = item.recipient_id === currentUserId
   const otherMemberId = isRecipient ? item.creator_id : item.recipient_id
-  const preview = latestMessage
+  const latestMessagePreview = latestMessage
     ? `${latestMessage.sender_id === currentUserId ? 'Você' : memberNames.get(latestMessage.sender_id) ?? 'Pessoa'}: ${latestMessage.body}`
-    : item.body
+    : null
   return (
     <button className="conversation-preview" type="button" onClick={onOpen} aria-label={`Abrir conversa: ${item.body}`}>
       <span className="preview-avatar" aria-hidden="true">{(memberNames.get(otherMemberId) ?? 'P').slice(0, 1).toLocaleUpperCase('pt-BR')}</span>
@@ -877,7 +877,8 @@ function CommitmentPreview({
           <strong>{memberNames.get(otherMemberId) ?? 'Pessoa'}</strong>
           <time dateTime={item.updated_at}>{displayTimestamp(item.updated_at)}</time>
         </span>
-        <span className="preview-snippet">{preview}</span>
+        <span className="preview-snippet"><strong>Combinado:</strong> {item.body}</span>
+        {latestMessagePreview && <span className="preview-last-message">{latestMessagePreview}</span>}
         <span className="preview-bottomline">
           <span className={`status-pill status-${item.status}`}>{statusLabels[item.status]}</span>
           <span>{displayDate(item.due_at)}</span>
