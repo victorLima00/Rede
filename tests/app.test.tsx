@@ -110,6 +110,7 @@ const signedInSession = {
 describe('App feedback and authentication states', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    window.localStorage.clear()
     mocks.auth.getSession.mockResolvedValue({ data: { session: null } })
     mocks.auth.onAuthStateChange.mockReturnValue({
       data: { subscription: { unsubscribe: vi.fn() } },
@@ -421,6 +422,7 @@ describe('App feedback and authentication states', () => {
     })
     fireEvent.click(screen.getByLabelText('Pessoa B'))
     fireEvent.click(screen.getByLabelText('Pessoa C'))
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
     fireEvent.click(screen.getByLabelText('Receber notificações push deste combinado'))
     fireEvent.click(screen.getByLabelText('15 minutos antes'))
     fireEvent.click(screen.getByRole('button', { name: 'Criar combinado' }))
@@ -461,6 +463,33 @@ describe('App feedback and authentication states', () => {
         last_action_at: '2026-12-01T10:05:00Z',
         created_at: '2026-12-01T10:00:00Z',
         updated_at: '2026-12-01T10:00:00Z',
+        participants: [{
+          id: 'participant-test',
+          commitment_id: 'commitment-test',
+          user_id: 'user-test-1',
+          role: 'creator',
+          access_status: 'active',
+          response_status: 'confirmed',
+          added_by: null,
+          added_at: '2026-12-01T10:00:00Z',
+          joined_at: '2026-12-01T10:00:00Z',
+          display_name: 'Pessoa A',
+          push_enabled: false,
+          reminder_minutes: [],
+        }, {
+          id: 'participant-test-2',
+          commitment_id: 'commitment-test',
+          user_id: 'user-test-2',
+          role: 'recipient',
+          access_status: 'active',
+          response_status: 'confirmed',
+          added_by: 'user-test-1',
+          added_at: '2026-12-01T10:00:00Z',
+          joined_at: '2026-12-01T10:01:00Z',
+          display_name: 'Pessoa B',
+          push_enabled: true,
+          reminder_minutes: [],
+        }],
       }],
       latestMessages: [],
     })
@@ -481,13 +510,29 @@ describe('App feedback and authentication states', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Abrir conversa: Você consegue receber a encomenda?' }))
     expect(await screen.findByText('COMBINADO')).toBeVisible()
     expect(await screen.findByText(/mudou o status de/)).toBeVisible()
-    fireEvent.change(screen.getByLabelText('Escreva uma mensagem (até 500 caracteres)'), {
+    expect(await screen.findByRole('dialog', { name: 'Notificações deste combinado' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Agora não' }))
+    const composer = screen.getByLabelText('Escreva uma mensagem (até 500 caracteres)')
+    fireEvent.change(composer, {
       target: { value: 'Sim, posso receber.' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
 
     await waitFor(() => {
       expect(mocks.sendCommitmentMessage).toHaveBeenCalledWith('commitment-test', 'Sim, posso receber.')
+    })
+    await waitFor(() => expect(composer).toHaveFocus())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Propor prazo' }))
+    expect(screen.getByRole('dialog', { name: 'Propor alteração de prazo' })).toBeVisible()
+    const newDue = '2099-12-01T12:00'
+    fireEvent.change(screen.getByLabelText('Novo prazo'), { target: { value: newDue } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar proposta' }))
+    await waitFor(() => {
+      expect(mocks.proposeCommitmentDueDate).toHaveBeenCalledWith(
+        'commitment-test',
+        new Date(newDue).toISOString(),
+      )
     })
   })
 

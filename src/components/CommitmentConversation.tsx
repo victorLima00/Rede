@@ -11,6 +11,7 @@ import {
   sendCommitmentMessage,
   updateCommitmentDueDateProposal,
 } from '../lib/api'
+import { AppDialog } from './AppDialog'
 import { CommitmentNotificationPreferences } from './CommitmentNotificationPreferences'
 import {
   characterLength,
@@ -70,12 +71,19 @@ export function CommitmentConversation({
   const [deadlineEditId, setDeadlineEditId] = useState<string | null>(null)
   const [deadlineEditDraft, setDeadlineEditDraft] = useState('')
   const [deadlineBusy, setDeadlineBusy] = useState(false)
+  const [deadlineDialogOpen, setDeadlineDialogOpen] = useState(false)
+  const [notificationDialogOpen, setNotificationDialogOpen] = useState(false)
+  const [joinInviteDialogOpen, setJoinInviteDialogOpen] = useState(false)
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
   const [conversationError, setConversationError] = useState('')
   const [notice, setNotice] = useState('')
-  const timelineEndRef = useRef<HTMLDivElement>(null)
+  const timelineRef = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
+  const shouldStickToBottomRef = useRef(true)
+  const initialTimelineScrollRef = useRef(false)
+  const refocusComposerRef = useRef(false)
   const participants = commitment.participants ?? []
   const visibleParticipants = participants.filter((participant) => participant.access_status !== 'declined')
   const myParticipant = participants.find((participant) => participant.user_id === currentUserId)
@@ -110,7 +118,7 @@ export function CommitmentConversation({
   }, [myParticipant?.push_enabled, myParticipant?.reminder_minutes, myParticipant?.id])
 
   useEffect(() => {
-    void refreshConversation()
+    void refreshConversation(true)
   }, [refreshKey, refreshConversation])
 
   useEffect(() => {
@@ -136,8 +144,19 @@ export function CommitmentConversation({
   ].sort((a, b) => Date.parse(a.time) - Date.parse(b.time)), [deadlineProposals, events, messages, participantEvents])
 
   useEffect(() => {
-    timelineEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
-  }, [timeline])
+    const timelineElement = timelineRef.current
+    if (!timelineElement || loading) return
+    if (!initialTimelineScrollRef.current || shouldStickToBottomRef.current) {
+      timelineElement.scrollTop = timelineElement.scrollHeight
+      initialTimelineScrollRef.current = true
+    }
+  }, [loading, timeline])
+
+  useEffect(() => {
+    if (sending || !refocusComposerRef.current) return
+    refocusComposerRef.current = false
+    composerRef.current?.focus({ preventScroll: true })
+  }, [sending])
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -155,6 +174,7 @@ export function CommitmentConversation({
       setNotice('Mensagem enviada.')
       await refreshConversation(true)
       await onRefresh()
+      refocusComposerRef.current = true
     } catch (caught) {
       setConversationError(friendlyError(caught))
     } finally {
@@ -169,6 +189,8 @@ export function CommitmentConversation({
     try {
       await saveCommitmentNotificationPreferences(commitment.id, pushEnabled, reminderMinutes)
       setNotice('Preferências de notificação salvas.')
+      markNotificationPreferencesHandled()
+      setNotificationDialogOpen(false)
       await onRefresh()
     } catch (caught) {
       setConversationError(friendlyError(caught))
@@ -190,6 +212,7 @@ export function CommitmentConversation({
     try {
       await proposeCommitmentDueDate(commitment.id, proposedDate.toISOString())
       setDeadlineDraft('')
+      setDeadlineDialogOpen(false)
       setNotice('Proposta de prazo enviada para aprovação dos demais participantes.')
       await refreshConversation(true)
       await onRefresh()
@@ -219,6 +242,13 @@ export function CommitmentConversation({
   function startEditingDeadlineProposal(proposal: CommitmentDeadlineProposal) {
     setDeadlineEditDraft(localDateTimeValue(proposal.proposed_due_at))
     setDeadlineEditId(proposal.id)
+    setDeadlineDialogOpen(true)
+  }
+
+  function closeDeadlineDialog() {
+    setDeadlineDialogOpen(false)
+    setDeadlineEditId(null)
+    setDeadlineEditDraft('')
   }
 
   async function editDeadlineProposal(event: FormEvent<HTMLFormElement>, proposal: CommitmentDeadlineProposal) {
@@ -235,6 +265,7 @@ export function CommitmentConversation({
       await updateCommitmentDueDateProposal(proposal.id, proposedDate.toISOString())
       setDeadlineEditId(null)
       setDeadlineEditDraft('')
+      setDeadlineDialogOpen(false)
       setNotice('Proposta editada. As aprovações anteriores foram reiniciadas.')
       await refreshConversation(true)
       await onRefresh()
@@ -268,6 +299,44 @@ export function CommitmentConversation({
     && participant.user_id !== null
     && participant.user_id !== currentUserId,
   )
+
+  useEffect(() => {
+    if (isAccessInvite) {
+      setJoinInviteDialogOpen(true)
+      return
+    }
+    if (!activeParticipant || isClosed || myParticipant?.push_enabled || (myParticipant?.reminder_minutes.length ?? 0) > 0) return
+    const promptKey = `rede.commitment-notification-prompt.${currentUserId}.${commitment.id}`
+    try {
+      if (window.localStorage.getItem(promptKey) === 'handled') return
+    } catch {
+      setConversationError('Não foi possível verificar as preferências salvas neste aparelho.')
+      return
+    }
+    setNotificationDialogOpen(true)
+  }, [
+    activeParticipant,
+    commitment.id,
+    currentUserId,
+    isAccessInvite,
+    isClosed,
+    myParticipant?.push_enabled,
+    myParticipant?.reminder_minutes,
+  ])
+
+  function markNotificationPreferencesHandled() {
+    const promptKey = `rede.commitment-notification-prompt.${currentUserId}.${commitment.id}`
+    try {
+      window.localStorage.setItem(promptKey, 'handled')
+    } catch {
+      setConversationError('Não foi possível salvar esta preferência neste aparelho.')
+    }
+  }
+
+  function dismissNotificationPreferences() {
+    markNotificationPreferencesHandled()
+    setNotificationDialogOpen(false)
+  }
 
   function deadlineProposalCard(proposal: CommitmentDeadlineProposal) {
     const voterIds = new Set(participants
@@ -337,28 +406,6 @@ export function CommitmentConversation({
             </button>
           </div>
         )}
-        {canWithdraw && deadlineEditId === proposal.id && (
-          <form className="deadline-proposal-form" onSubmit={(event) => void editDeadlineProposal(event, proposal)}>
-            <label htmlFor={`edit-deadline-${proposal.id}`}>Novo prazo proposto
-              <input
-                id={`edit-deadline-${proposal.id}`}
-                type="datetime-local"
-                value={deadlineEditDraft}
-                onChange={(event) => setDeadlineEditDraft(event.currentTarget.value)}
-                required
-              />
-            </label>
-            <p className="field-hint">Editar reinicia todas as aprovações. O prazo só muda depois da aprovação unânime dos demais participantes ativos.</p>
-            <div className="deadline-proposal-actions">
-              <button className="button button-primary" type="submit" disabled={deadlineBusy || !navigator.onLine || !deadlineEditDraft}>
-                {deadlineBusy ? 'Salvando…' : 'Salvar novo prazo'}
-              </button>
-              <button className="button button-quiet" type="button" onClick={() => setDeadlineEditId(null)}>
-                Voltar
-              </button>
-            </div>
-          </form>
-        )}
         <span className="chat-message-meta">{displayTimestamp(proposal.updated_at)}</span>
       </article>
     )
@@ -381,6 +428,8 @@ export function CommitmentConversation({
     try {
       if (accept) {
         await respondToCommitmentInviteWithPreferences(commitment.id, pushEnabled, reminderMinutes)
+        markNotificationPreferencesHandled()
+        setJoinInviteDialogOpen(false)
       } else {
         await respondToCommitmentInvite(commitment.id, false)
       }
@@ -451,31 +500,55 @@ export function CommitmentConversation({
 
       <div className="conversation-meta">
         <span>{realtimeConnected ? 'Conectado em tempo real' : 'Atualização automática a cada 30 segundos'}</span>
-        <span>Preferências abaixo · push do aparelho no Perfil</span>
       </div>
 
-      <div className="group-participants" aria-label="Participantes do combinado">
-        <strong>Participantes</strong>
-        {visibleParticipants.map((participant) => (
-          <span key={participant.id}>
-            {participant.user_id === currentUserId ? 'Você' : participant.display_name}
-            {' · '}
-            {participant.role === 'creator'
-              ? 'Criou o combinado'
-              : participant.access_status === 'invited'
-                ? 'Convite pendente'
-                : participant.access_status === 'declined'
-                  ? 'Recusou o convite'
-                : participant.response_status === 'pending'
-                  ? 'Aguardando resposta'
-                  : participant.response_status === 'confirmed'
-                    ? 'Confirmou'
-                    : 'Não consegue'}
-          </span>
-        ))}
-      </div>
+      {!isAccessInvite && !isClosed && activeParticipant && (
+        <div className="conversation-quick-actions">
+          <button className="button button-quiet" type="button" onClick={() => setNotificationDialogOpen(true)}>
+            Notificações
+          </button>
+          {hasOtherActiveParticipant && !pendingDeadlineProposal && (
+            <button className="button button-quiet" type="button" onClick={() => setDeadlineDialogOpen(true)}>
+              Propor prazo
+            </button>
+          )}
+        </div>
+      )}
 
-      <div className="conversation-timeline" aria-label="Mensagens e atualizações">
+      <details className="group-participants" aria-label="Participantes do combinado">
+        <summary>Participantes ({visibleParticipants.length})</summary>
+        <div className="group-participants-content">
+          {visibleParticipants.map((participant) => (
+            <span key={participant.id}>
+              {participant.user_id === currentUserId ? 'Você' : participant.display_name}
+              {' · '}
+              {participant.role === 'creator'
+                ? 'Criou o combinado'
+                : participant.access_status === 'invited'
+                  ? 'Convite pendente'
+                  : participant.access_status === 'declined'
+                    ? 'Recusou o convite'
+                  : participant.response_status === 'pending'
+                    ? 'Aguardando resposta'
+                    : participant.response_status === 'confirmed'
+                      ? 'Confirmou'
+                      : 'Não consegue'}
+            </span>
+          ))}
+        </div>
+      </details>
+
+      <div
+        ref={timelineRef}
+        className="conversation-timeline"
+        aria-label="Mensagens e atualizações"
+        onScroll={(event) => {
+          const timelineElement = event.currentTarget
+          shouldStickToBottomRef.current = timelineElement.scrollHeight
+            - timelineElement.scrollTop
+            - timelineElement.clientHeight < 80
+        }}
+      >
         <article className={`chat-bubble chat-request${commitment.creator_id === currentUserId ? ' chat-own' : ''}`}>
           <p className="chat-request-label">COMBINADO</p>
           <p className="chat-message-body">{commitment.body}</p>
@@ -488,17 +561,7 @@ export function CommitmentConversation({
         {isAccessInvite ? (
           <div className="join-history-invite">
             <p>Você foi adicionado a este combinado. Ao aceitar, poderá participar e ver as mensagens anteriores.</p>
-            <CommitmentNotificationPreferences
-              enabled={pushEnabled}
-              reminderMinutes={reminderMinutes}
-              onEnabledChange={setPushEnabled}
-              onReminderMinutesChange={setReminderMinutes}
-              disabled={sending}
-            />
-            <div className="button-row">
-              <button className="button button-primary" type="button" onClick={() => void resolveJoinInvite(true)} disabled={sending || !navigator.onLine}>Aceitar e ver conversa</button>
-              <button className="button button-quiet" type="button" onClick={() => void resolveJoinInvite(false)} disabled={sending || !navigator.onLine}>Recusar</button>
-            </div>
+            <button className="button button-secondary" type="button" onClick={() => setJoinInviteDialogOpen(true)}>Configurar e responder</button>
           </div>
         ) : timeline.map((entry) => entry.kind === 'message' ? (
           <article
@@ -534,48 +597,9 @@ export function CommitmentConversation({
           </p>
         ) : deadlineProposalCard(entry.item))}
         {!isAccessInvite && loading && timeline.length === 0 && <p className="empty-copy">Carregando conversa…</p>}
-        <div ref={timelineEndRef} />
       </div>
 
       <div className="conversation-controls">
-        {!isAccessInvite && !isClosed && activeParticipant && (
-          <div className="conversation-settings">
-            <CommitmentNotificationPreferences
-              enabled={pushEnabled}
-              reminderMinutes={reminderMinutes}
-              onEnabledChange={setPushEnabled}
-              onReminderMinutesChange={setReminderMinutes}
-              disabled={notificationSaving}
-            />
-            <button
-              className="button button-secondary"
-              type="button"
-              onClick={() => void saveNotificationPreferences()}
-              disabled={notificationSaving || !navigator.onLine}
-            >
-              {notificationSaving ? 'Salvando…' : 'Salvar preferências'}
-            </button>
-          </div>
-        )}
-
-        {!isAccessInvite && !isClosed && activeParticipant && hasOtherActiveParticipant && !pendingDeadlineProposal && (
-          <form className="deadline-proposal-form" onSubmit={(event) => void createDeadlineProposal(event)}>
-            <label htmlFor="proposed-deadline">Propor alteração de prazo
-              <input
-                id="proposed-deadline"
-                type="datetime-local"
-                value={deadlineDraft}
-                onChange={(event) => setDeadlineDraft(event.currentTarget.value)}
-                required
-              />
-            </label>
-            <p className="field-hint">A alteração só vale depois da aprovação de todos os demais participantes ativos. O criador pode retirar propostas pendentes.</p>
-            <button className="button button-secondary" type="submit" disabled={deadlineBusy || !navigator.onLine || !deadlineDraft}>
-              {deadlineBusy ? 'Enviando…' : 'Enviar proposta de prazo'}
-            </button>
-          </form>
-        )}
-
         {statusActions.length > 0 && (
           <div className="conversation-actions">
             {statusActions.map((action) => (
@@ -595,38 +619,44 @@ export function CommitmentConversation({
         )}
 
         {isCreator && !isClosed && contactsToAdd.length > 0 && (
-          <form className="add-participants-form" onSubmit={(event) => void addContacts(event)}>
-            <fieldset className="recipient-options">
-              <legend>Adicionar contato ao combinado</legend>
-              {contactsToAdd.map((contact) => (
-                <label key={contact.user_id}>
-                  <input
-                    type="checkbox"
-                    checked={selectedContactIds.includes(contact.user_id)}
-                    onChange={(event) => setSelectedContactIds((ids) => event.currentTarget.checked
-                      ? [...ids, contact.user_id]
-                      : ids.filter((id) => id !== contact.user_id))}
-                  />
-                  {contact.display_name}
-                </label>
-              ))}
-            </fieldset>
-            <button className="button button-secondary" type="submit" disabled={sending || !navigator.onLine || selectedContactIds.length === 0}>
-              Adicionar selecionados
-            </button>
-          </form>
+          <details className="conversation-more-options">
+            <summary>Mais opções</summary>
+            <form className="add-participants-form" onSubmit={(event) => void addContacts(event)}>
+              <fieldset className="recipient-options">
+                <legend>Adicionar contato ao combinado</legend>
+                {contactsToAdd.map((contact) => (
+                  <label key={contact.user_id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedContactIds.includes(contact.user_id)}
+                      onChange={(event) => setSelectedContactIds((ids) => event.currentTarget.checked
+                        ? [...ids, contact.user_id]
+                        : ids.filter((id) => id !== contact.user_id))}
+                    />
+                    {contact.display_name}
+                  </label>
+                ))}
+              </fieldset>
+              <button className="button button-secondary" type="submit" disabled={sending || !navigator.onLine || selectedContactIds.length === 0}>
+                Adicionar selecionados
+              </button>
+            </form>
+          </details>
         )}
 
         {isClosed ? (
           <p className="conversation-closed">Este combinado foi finalizado. A conversa continua disponível para consulta.</p>
+        ) : isAccessInvite ? (
+          <p className="conversation-closed">Aceite o convite para participar da conversa.</p>
         ) : (
           <form className="message-composer" onSubmit={(event) => void sendMessage(event)}>
             <label className="visually-hidden" htmlFor="conversation-message">Escreva uma mensagem (até 500 caracteres)</label>
             <textarea
+              ref={composerRef}
               id="conversation-message"
               value={draft}
               onChange={(event) => setDraft(event.currentTarget.value)}
-              maxLength={1000}
+              maxLength={500}
               rows={2}
               placeholder="Escreva uma mensagem…"
               disabled={!navigator.onLine || sending}
@@ -640,6 +670,99 @@ export function CommitmentConversation({
         {notice && <p className="message message-notice" role="status">{notice}</p>}
         {!isClosed && <p className="field-hint">{characterLength(draft)} / 500 caracteres · Mensagens não podem ser editadas; envie outra mensagem para corrigir algo.</p>}
       </div>
+
+      <AppDialog
+        open={notificationDialogOpen}
+        title="Notificações deste combinado"
+        onClose={dismissNotificationPreferences}
+        closeDisabled={notificationSaving}
+      >
+        <p className="app-dialog-copy">Escolha se deseja receber notificações sobre mensagens, atualizações e propostas deste combinado.</p>
+        <CommitmentNotificationPreferences
+          enabled={pushEnabled}
+          reminderMinutes={reminderMinutes}
+          onEnabledChange={setPushEnabled}
+          onReminderMinutesChange={setReminderMinutes}
+          disabled={notificationSaving}
+        />
+        {conversationError && <p className="message message-error" role="alert">{conversationError}</p>}
+        <div className="app-dialog-actions">
+          <button className="button button-quiet" type="button" onClick={dismissNotificationPreferences} disabled={notificationSaving}>Agora não</button>
+          <button className="button button-primary" type="button" onClick={() => void saveNotificationPreferences()} disabled={notificationSaving || !navigator.onLine}>
+            {notificationSaving ? 'Salvando…' : 'Salvar preferências'}
+          </button>
+        </div>
+      </AppDialog>
+
+      <AppDialog
+        open={joinInviteDialogOpen && isAccessInvite}
+        title="Entrar neste combinado?"
+        onClose={() => setJoinInviteDialogOpen(false)}
+        closeDisabled={sending}
+      >
+        <p className="app-dialog-copy">Ao aceitar, você poderá participar e ver as mensagens anteriores. Escolha também quais notificações deseja receber.</p>
+        <CommitmentNotificationPreferences
+          enabled={pushEnabled}
+          reminderMinutes={reminderMinutes}
+          onEnabledChange={setPushEnabled}
+          onReminderMinutesChange={setReminderMinutes}
+          disabled={sending}
+        />
+        {conversationError && <p className="message message-error" role="alert">{conversationError}</p>}
+        <div className="app-dialog-actions">
+          <button className="button button-quiet" type="button" onClick={() => void resolveJoinInvite(false)} disabled={sending || !navigator.onLine}>
+            Recusar convite
+          </button>
+          <button className="button button-primary" type="button" onClick={() => void resolveJoinInvite(true)} disabled={sending || !navigator.onLine}>
+            {sending ? 'Salvando…' : 'Aceitar e ver conversa'}
+          </button>
+        </div>
+      </AppDialog>
+
+      <AppDialog
+        open={deadlineDialogOpen}
+        title={deadlineEditId ? 'Editar proposta de prazo' : 'Propor alteração de prazo'}
+        onClose={closeDeadlineDialog}
+        closeDisabled={deadlineBusy}
+      >
+        <p className="app-dialog-copy">
+          {deadlineEditId
+            ? 'Editar reinicia todas as aprovações. O prazo só muda depois da aprovação unânime dos demais participantes ativos.'
+            : 'A alteração só vale depois da aprovação de todos os demais participantes ativos.'}
+        </p>
+        <form className="deadline-proposal-form" onSubmit={(event) => {
+          if (!deadlineEditId) {
+            void createDeadlineProposal(event)
+            return
+          }
+          const proposal = deadlineProposals.find((item) => item.id === deadlineEditId)
+          if (!proposal) {
+            event.preventDefault()
+            setConversationError('Esta proposta não está mais disponível. Atualize a conversa.')
+            return
+          }
+          void editDeadlineProposal(event, proposal)
+        }}>
+          <label htmlFor="conversation-proposed-deadline">Novo prazo
+            <input
+              id="conversation-proposed-deadline"
+              type="datetime-local"
+              value={deadlineEditId ? deadlineEditDraft : deadlineDraft}
+              onChange={(event) => deadlineEditId
+                ? setDeadlineEditDraft(event.currentTarget.value)
+                : setDeadlineDraft(event.currentTarget.value)}
+              required
+            />
+          </label>
+          {conversationError && <p className="message message-error" role="alert">{conversationError}</p>}
+          <div className="app-dialog-actions">
+            <button className="button button-quiet" type="button" onClick={closeDeadlineDialog} disabled={deadlineBusy}>Cancelar</button>
+            <button className="button button-primary" type="submit" disabled={deadlineBusy || !navigator.onLine || !(deadlineEditId ? deadlineEditDraft : deadlineDraft)}>
+              {deadlineBusy ? 'Enviando…' : deadlineEditId ? 'Salvar proposta' : 'Enviar proposta'}
+            </button>
+          </div>
+        </form>
+      </AppDialog>
     </section>
   )
 }

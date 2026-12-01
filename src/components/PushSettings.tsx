@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { AppDialog } from './AppDialog'
 import { removePushSubscription, savePushSubscription } from '../lib/api'
 import { friendlyError } from '../lib/supabase'
 
@@ -21,6 +22,139 @@ function decodeVapidKey(value: string): Uint8Array<ArrayBuffer> {
   const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/')
   const raw = window.atob(base64)
   return Uint8Array.from(raw, (character) => character.charCodeAt(0))
+}
+
+export async function activatePushNotifications(publicKey: string): Promise<void> {
+  const supported = typeof window !== 'undefined'
+    && 'Notification' in window
+    && 'serviceWorker' in navigator
+    && 'PushManager' in window
+  if (!supported) throw new Error('Este navegador não oferece suporte a notificações push.')
+  if (Notification.permission === 'denied') {
+    throw new Error('As notificações estão bloqueadas nas permissões do navegador.')
+  }
+
+  const permission = Notification.permission === 'granted'
+    ? 'granted'
+    : await Notification.requestPermission()
+  if (permission !== 'granted') throw new Error('Permissão para notificações não concedida.')
+
+  const registration = await navigator.serviceWorker.ready
+  const existingSubscription = await registration.pushManager.getSubscription()
+  const subscription = existingSubscription ?? await registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: decodeVapidKey(publicKey),
+  })
+  const keys = subscription.toJSON().keys
+  if (!subscription.endpoint || !keys?.p256dh || !keys.auth) {
+    throw new Error('O navegador não retornou os dados necessários da assinatura push.')
+  }
+  await savePushSubscription({
+    endpoint: subscription.endpoint,
+    p256dh: keys.p256dh,
+    auth: keys.auth,
+  })
+}
+
+export function PushPermissionPrompt({
+  userId,
+  online,
+  promptOnStart,
+}: {
+  userId: string
+  online: boolean
+  promptOnStart: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const promptKey = `rede.push-permission-prompt.${userId}`
+  const publicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY
+  const supported = typeof window !== 'undefined'
+    && 'Notification' in window
+    && 'serviceWorker' in navigator
+    && 'PushManager' in window
+  const checkedPromptKey = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!promptOnStart || !supported || !publicKey || checkedPromptKey.current === promptKey) return
+    if (Notification.permission !== 'default') {
+      checkedPromptKey.current = promptKey
+      return
+    }
+    try {
+      if (window.localStorage.getItem(promptKey) === 'dismissed') {
+        checkedPromptKey.current = promptKey
+        return
+      }
+    } catch (caught) {
+      setError(pushErrorMessage(caught))
+      setOpen(true)
+      checkedPromptKey.current = promptKey
+      return
+    }
+
+    let cancelled = false
+    navigator.serviceWorker.ready
+      .then((registration) => registration.pushManager.getSubscription())
+      .then((subscription) => {
+        if (!cancelled) {
+          checkedPromptKey.current = promptKey
+          if (!subscription) setOpen(true)
+        }
+      })
+      .catch((caught: unknown) => {
+        if (!cancelled) {
+          setError(pushErrorMessage(caught))
+          setOpen(true)
+          checkedPromptKey.current = promptKey
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [promptKey, promptOnStart, publicKey, supported])
+
+  function dismiss() {
+    try {
+      window.localStorage.setItem(promptKey, 'dismissed')
+      setOpen(false)
+    } catch (caught) {
+      setError(pushErrorMessage(caught))
+    }
+  }
+
+  async function enable() {
+    if (!publicKey) return
+    setError('')
+    setBusy(true)
+    try {
+      await activatePushNotifications(publicKey)
+      setOpen(false)
+      try {
+        window.localStorage.setItem(promptKey, 'dismissed')
+      } catch (caught) {
+        setError(pushErrorMessage(caught))
+      }
+    } catch (caught) {
+      setError(pushErrorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <AppDialog open={open} title="Ativar notificações?" onClose={dismiss} closeDisabled={busy}>
+      <p className="app-dialog-copy">Receba avisos e lembretes do Rede neste aparelho. Você poderá escolher os avisos de cada combinado separadamente.</p>
+      {error && <p className="message message-error" role="alert">{error}</p>}
+      <div className="app-dialog-actions">
+        <button className="button button-quiet" type="button" onClick={dismiss} disabled={busy}>Agora não</button>
+        <button className="button button-primary" type="button" onClick={() => void enable()} disabled={!online || busy}>
+          {busy ? 'Ativando…' : 'Ativar notificações'}
+        </button>
+      </div>
+    </AppDialog>
+  )
 }
 
 export function PushSettings({ online }: { online: boolean }) {
@@ -63,30 +197,7 @@ export function PushSettings({ online }: { online: boolean }) {
     try {
       if (!supported) throw new Error('Este navegador não oferece suporte a notificações push.')
       if (!publicKey) throw new Error('As notificações ainda não foram configuradas neste ambiente.')
-      if (Notification.permission === 'denied') {
-        throw new Error('As notificações estão bloqueadas nas permissões do navegador.')
-      }
-
-      const permission = Notification.permission === 'granted'
-        ? 'granted'
-        : await Notification.requestPermission()
-      if (permission !== 'granted') throw new Error('Permissão para notificações não concedida.')
-
-      const registration = await navigator.serviceWorker.ready
-      const existingSubscription = await registration.pushManager.getSubscription()
-      const subscription = existingSubscription ?? await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: decodeVapidKey(publicKey),
-      })
-      const keys = subscription.toJSON().keys
-      if (!subscription.endpoint || !keys?.p256dh || !keys.auth) {
-        throw new Error('O navegador não retornou os dados necessários da assinatura push.')
-      }
-      await savePushSubscription({
-        endpoint: subscription.endpoint,
-        p256dh: keys.p256dh,
-        auth: keys.auth,
-      })
+      await activatePushNotifications(publicKey)
       setEnabled(true)
       setNotice('Notificações ativadas neste aparelho.')
     } catch (caught) {
@@ -121,7 +232,7 @@ export function PushSettings({ online }: { online: boolean }) {
     <section className="panel push-settings" aria-labelledby="push-settings-title">
       <p className="eyebrow">ALERTAS DO APLICATIVO</p>
       <h2 id="push-settings-title">Notificações neste aparelho</h2>
-      <p className="field-hint">Receba avisos de atualizações e lembretes 24 horas, 1 hora e 15 minutos antes do prazo. Os avisos não exibem o conteúdo dos combinados.</p>
+      <p className="field-hint">Receba avisos de atualizações e os lembretes escolhidos em cada combinado. Os avisos não exibem o conteúdo dos combinados.</p>
       {!supported ? (
         <p className="field-hint">Este navegador não oferece suporte a notificações push. Em iPhone, instale o app pela Tela de Início e use iOS 16.4 ou posterior.</p>
       ) : (

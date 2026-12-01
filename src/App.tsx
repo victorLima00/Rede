@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import type { Session } from '@supabase/supabase-js'
+import { AppDialog } from './components/AppDialog'
 import { CommitmentCalendar } from './components/CommitmentCalendar'
 import { CommitmentConversation } from './components/CommitmentConversation'
 import { CommitmentNotificationPreferences } from './components/CommitmentNotificationPreferences'
 import { ProfileSettings } from './components/ProfileSettings'
+import { PushPermissionPrompt } from './components/PushSettings'
 import {
   acceptContactInvite,
   acceptInvite,
@@ -88,6 +90,13 @@ function App() {
   const [showCommitmentForm, setShowCommitmentForm] = useState(false)
   const [newCommitmentPushEnabled, setNewCommitmentPushEnabled] = useState(false)
   const [newCommitmentReminderMinutes, setNewCommitmentReminderMinutes] = useState<ReminderMinutes[]>([])
+  const [pendingNewCommitment, setPendingNewCommitment] = useState<{
+    body: string
+    dueAt: string | null
+    recipientIds: string[]
+  } | null>(null)
+  const [createPreferencesOpen, setCreatePreferencesOpen] = useState(false)
+  const [createPreferencesError, setCreatePreferencesError] = useState('')
   const [calendarCommitments, setCalendarCommitments] = useState<Commitment[]>([])
   const [calendarLoading, setCalendarLoading] = useState(false)
   const [calendarError, setCalendarError] = useState('')
@@ -143,6 +152,12 @@ function App() {
         deepLinkAttempted.current = null
         setCalendarCommitments([])
         setCalendarError('')
+        setPendingNewCommitment(null)
+        setCreatePreferencesOpen(false)
+        setCreatePreferencesError('')
+        setNewCommitmentPushEnabled(false)
+        setNewCommitmentReminderMinutes([])
+        setShowCommitmentForm(false)
       }
     })
     return () => data.subscription.unsubscribe()
@@ -637,7 +652,7 @@ function App() {
     }
   }
 
-  async function createNewCommitment(event: FormEvent<HTMLFormElement>) {
+  function prepareNewCommitment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!space || !session) return
     const formData = new FormData(event.currentTarget)
@@ -655,23 +670,38 @@ function App() {
       return
     }
     setError('')
+    setCreatePreferencesError('')
+    setPendingNewCommitment({ body, dueAt, recipientIds })
+    setCreatePreferencesOpen(true)
+  }
+
+  async function createPendingCommitment() {
+    if (!space || !session || !pendingNewCommitment) return
+    setCreatePreferencesError('')
     setActionBusy('create')
     try {
       const commitmentId = await createCommitment(
         space.id,
-        recipientIds,
-        body,
-        dueAt,
+        pendingNewCommitment.recipientIds,
+        pendingNewCommitment.body,
+        pendingNewCommitment.dueAt,
         newCommitmentPushEnabled,
         newCommitmentReminderMinutes,
       )
       setShowCommitmentForm(false)
+      setCreatePreferencesOpen(false)
+      setPendingNewCommitment(null)
       setNewCommitmentPushEnabled(false)
       setNewCommitmentReminderMinutes([])
+      try {
+        window.localStorage.setItem(`rede.commitment-notification-prompt.${session.user.id}.${commitmentId}`, 'handled')
+      } catch {
+        setError('O combinado foi criado, mas não foi possível salvar esta preferência neste aparelho.')
+      }
       setNotice('Combinado enviado. A conversa está pronta.')
       if (await refresh()) setOpenCommitmentId(commitmentId)
     } catch (caught) {
-      setError(friendlyError(caught))
+      setCreatePreferencesError(friendlyError(caught))
     } finally {
       setActionBusy(null)
     }
@@ -789,7 +819,7 @@ function App() {
           <button className="button button-quiet" onClick={signOut} type="button">Sair</button>
         </div>
       </header>
-      <div className="app-content" data-page={activePage}>
+      <div className="app-content" data-page={activePage} data-conversation={openCommitmentId ? 'true' : undefined}>
         <div className="welcome-row">
           <div>
             <p className="eyebrow">SUA REDE</p>
@@ -964,7 +994,7 @@ function App() {
             {activePage === 'commitments' && showCommitmentForm && contacts.length > 0 && (
               <section className="panel form-panel">
                 <h2>Novo combinado</h2>
-                <form onSubmit={(event) => void createNewCommitment(event)}>
+                <form onSubmit={prepareNewCommitment}>
                   <label>O que você precisa combinar?
                     <textarea name="body" minLength={1} maxLength={200} rows={3} placeholder="Ex.: Você consegue receber a encomenda amanhã?" required />
                   </label>
@@ -980,14 +1010,8 @@ function App() {
                   </fieldset>
                   <label>Prazo (opcional)<input name="dueAt" type="datetime-local" /></label>
                   <p className="field-hint">O horário será interpretado no fuso deste aparelho.</p>
-                  <CommitmentNotificationPreferences
-                    enabled={newCommitmentPushEnabled}
-                    reminderMinutes={newCommitmentReminderMinutes}
-                    onEnabledChange={setNewCommitmentPushEnabled}
-                    onReminderMinutesChange={setNewCommitmentReminderMinutes}
-                  />
                   <button className="button button-primary" type="submit" disabled={!online || actionBusy === 'create'}>
-                    {actionBusy === 'create' ? 'Enviando…' : 'Criar combinado'}
+                    Continuar
                   </button>
                 </form>
               </section>
@@ -1210,7 +1234,7 @@ function App() {
               <h3>Instalar no celular</h3>
               <p><strong>iPhone:</strong> abra este endereço no Safari, toque em Compartilhar → Adicionar à Tela de Início e abra pelo novo ícone.</p>
               <p><strong>Android:</strong> abra no Chrome e use Instalar app ou Adicionar à tela inicial, conforme o menu apresentado.</p>
-              <p>É necessário estar conectado à internet para consultar e alterar combinados. As mensagens são visíveis aos participantes ativos; pessoas adicionadas depois precisam aceitar o convite antes de acessar o histórico. As mensagens não podem ser editadas. As atualizações ao vivo dependem do app aberto e conectado. Ative notificações push no Perfil e escolha, em cada conversa, quais avisos e lembretes quer receber; convites iniciais podem chegar antes dessa escolha. A entrega não é garantida e este app não é para urgências.</p>
+              <p>É necessário estar conectado à internet para consultar e alterar combinados. As mensagens são visíveis aos participantes ativos; pessoas adicionadas depois precisam aceitar o convite antes de acessar o histórico. As mensagens não podem ser editadas. As atualizações ao vivo dependem do app aberto e conectado. Ative as notificações push quando o diálogo aparecer ou no Perfil e escolha, ao criar ou entrar em cada combinado, quais avisos e lembretes quer receber; convites iniciais podem chegar antes dessa escolha. A entrega não é garantida e este app não é para urgências.</p>
               <h3>Privacidade no piloto</h3>
               <p>Use apenas combinados cotidianos, não urgentes e de baixo risco. Não inclua informações de saúde ou outros dados sensíveis. Cada contato precisa aceitar o pedido e cada participante aceita explicitamente o combinado. Quem cria um combinado pode adicionar contatos depois; quem aceita vê também as mensagens anteriores. Cada pessoa pode sair pelo botão Sair; para excluir os dados e as contas do piloto, a pessoa responsável pelo projeto deve seguir “Exclusão de dados” no README e remover as contas em Supabase Auth.</p>
               <p>Notificações push são opcionais, dependem do navegador e da conexão e não garantem entrega. A atualização periódica ocorre somente enquanto esta tela estiver visível.</p>
@@ -1220,31 +1244,62 @@ function App() {
         </section>
         <footer className="site-footer">Rede · piloto experimental para grupos pequenos</footer>
       </div>
-      <nav className="bottom-nav" aria-label="Navegação principal">
-        {([
-          { page: 'commitments', label: 'Combinados', badge: needsResponse.length },
-          { page: 'history', label: 'Histórico', badge: 0 },
-          { page: 'calendar', label: 'Calendário', badge: 0 },
-          { page: 'contacts', label: 'Contatos', badge: incomingContactRequestCount },
-          { page: 'profile', label: 'Perfil', badge: 0 },
-        ] as const).map(({ page, label, badge }) => (
-          <button
-            key={page}
-            className="bottom-nav-item"
-            type="button"
-            onClick={() => {
-              setActivePage(page)
-              setOpenCommitmentId(null)
-              if (page !== 'commitments') setShowCommitmentForm(false)
-            }}
-            aria-current={activePage === page ? 'page' : undefined}
-          >
-            <NavIcon page={page} />
-            <span>{label}</span>
-            {badge > 0 && <span className="bottom-nav-badge">{badge > 99 ? '99+' : badge}</span>}
+      {userId && !recoveryMode && (
+        <PushPermissionPrompt
+          userId={userId}
+          online={online}
+          promptOnStart={Boolean(lastUpdated && space && !openCommitmentId && !showCommitmentForm && !createPreferencesOpen && actionBusy !== 'create')}
+        />
+      )}
+      <AppDialog
+        open={createPreferencesOpen}
+        title="Notificações deste combinado"
+        onClose={() => setCreatePreferencesOpen(false)}
+        closeDisabled={actionBusy === 'create'}
+      >
+        <p className="app-dialog-copy">Escolha se deseja receber notificações push para este combinado. Você pode ajustar essas preferências depois.</p>
+        <CommitmentNotificationPreferences
+          enabled={newCommitmentPushEnabled}
+          reminderMinutes={newCommitmentReminderMinutes}
+          onEnabledChange={setNewCommitmentPushEnabled}
+          onReminderMinutesChange={setNewCommitmentReminderMinutes}
+          disabled={actionBusy === 'create'}
+        />
+        {createPreferencesError && <p className="message message-error" role="alert">{createPreferencesError}</p>}
+        <div className="app-dialog-actions">
+          <button className="button button-quiet" type="button" onClick={() => setCreatePreferencesOpen(false)} disabled={actionBusy === 'create'}>Voltar</button>
+          <button className="button button-primary" type="button" onClick={() => void createPendingCommitment()} disabled={!online || actionBusy === 'create'}>
+            {actionBusy === 'create' ? 'Enviando…' : 'Criar combinado'}
           </button>
-        ))}
-      </nav>
+        </div>
+      </AppDialog>
+      {!openCommitmentId && (
+        <nav className="bottom-nav" aria-label="Navegação principal">
+          {([
+            { page: 'commitments', label: 'Combinados', badge: needsResponse.length },
+            { page: 'history', label: 'Histórico', badge: 0 },
+            { page: 'calendar', label: 'Calendário', badge: 0 },
+            { page: 'contacts', label: 'Contatos', badge: incomingContactRequestCount },
+            { page: 'profile', label: 'Perfil', badge: 0 },
+          ] as const).map(({ page, label, badge }) => (
+            <button
+              key={page}
+              className="bottom-nav-item"
+              type="button"
+              onClick={() => {
+                setActivePage(page)
+                setOpenCommitmentId(null)
+                if (page !== 'commitments') setShowCommitmentForm(false)
+              }}
+              aria-current={activePage === page ? 'page' : undefined}
+            >
+              <NavIcon page={page} />
+              <span>{label}</span>
+              {badge > 0 && <span className="bottom-nav-badge">{badge > 99 ? '99+' : badge}</span>}
+            </button>
+          ))}
+        </nav>
+      )}
       {needRefresh && (
         <div className="update-banner" role="status">
           <span>Há uma atualização do aplicativo. Salve o que estiver preenchendo antes de atualizar.</span>

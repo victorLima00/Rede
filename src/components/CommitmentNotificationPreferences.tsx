@@ -48,6 +48,7 @@ export function CommitmentNotificationPreferences({
       <p className="field-hint">
         Inclui mensagens, atualizações e propostas. Convites iniciais podem ser enviados antes da configuração.
       </p>
+      <p className="field-hint">O aparelho também precisa ter permissão para notificações push. Você pode ativá-las no Perfil.</p>
       <fieldset className="reminder-periods" disabled={!enabled || disabled}>
         <legend>Lembretes de prazo (opcionais)</legend>
         <div className="reminder-period-options">
