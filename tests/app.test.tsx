@@ -263,12 +263,13 @@ describe('App feedback and authentication states', () => {
     })
   })
 
-  it('switches between the four primary pages from the bottom navigation', async () => {
+  it('switches between the five primary pages from the bottom navigation', async () => {
     mocks.auth.getSession.mockResolvedValue({ data: { session: signedInSession } })
     render(<App />)
 
     const commitmentsButton = await screen.findByRole('button', { name: 'Combinados' })
     expect(commitmentsButton).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('navigation', { name: 'Navegação principal' }).querySelectorAll('button')).toHaveLength(5)
 
     fireEvent.click(screen.getByRole('button', { name: 'Contatos' }))
     expect(screen.getByRole('heading', { name: 'Contatos' })).toBeVisible()
@@ -277,6 +278,10 @@ describe('App feedback and authentication states', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Histórico' }))
     expect(screen.getByRole('heading', { name: 'Histórico', level: 1 })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Histórico' })).toHaveAttribute('aria-current', 'page')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Calendário' }))
+    expect(screen.getByRole('heading', { name: 'Calendário', level: 1 })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Calendário' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('opens a scheduled commitment from the calendar', async () => {
@@ -313,6 +318,7 @@ describe('App feedback and authentication states', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Calendário' }))
     expect(await screen.findByRole('heading', { name: 'Calendário' })).toBeVisible()
+    expect(mocks.loadCalendarCommitments).toHaveBeenCalledWith('user-test-1')
     fireEvent.click(await screen.findByRole('button', { name: /Levar a chave/ }))
     expect(await screen.findByLabelText('Conversa: Levar a chave')).toBeVisible()
   })

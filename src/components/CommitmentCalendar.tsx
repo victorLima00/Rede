@@ -64,8 +64,8 @@ export function CommitmentCalendar({
     <section className="panel commitment-calendar" aria-labelledby="calendar-title">
       <div className="calendar-heading">
         <div>
-          <p className="eyebrow">SEUS PRAZOS</p>
-          <h2 id="calendar-title">Calendário</h2>
+          <p className="eyebrow">CALENDÁRIO</p>
+          <h2 id="calendar-title">Seus prazos</h2>
         </div>
         <button
           className="button button-secondary"

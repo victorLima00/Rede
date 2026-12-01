@@ -61,7 +61,7 @@ function App() {
   const [recoveryMode, setRecoveryMode] = useState(false)
   const [space, setSpace] = useState<Space | null>(null)
   const [profile, setProfile] = useState<UserProfile | null>(null)
-  const [activePage, setActivePage] = useState<'contacts' | 'commitments' | 'history' | 'profile'>('commitments')
+  const [activePage, setActivePage] = useState<'contacts' | 'commitments' | 'history' | 'calendar' | 'profile'>('commitments')
   const [contacts, setContacts] = useState<Contact[]>([])
   const [contactRequests, setContactRequests] = useState<ContactRequest[]>([])
   const [commitments, setCommitments] = useState<Commitment[]>([])
@@ -89,7 +89,6 @@ function App() {
   const [showCommitmentForm, setShowCommitmentForm] = useState(false)
   const [newCommitmentPushEnabled, setNewCommitmentPushEnabled] = useState(false)
   const [newCommitmentReminderMinutes, setNewCommitmentReminderMinutes] = useState<ReminderMinutes[]>([])
-  const [calendarView, setCalendarView] = useState(false)
   const [calendarCommitments, setCalendarCommitments] = useState<Commitment[]>([])
   const [calendarLoading, setCalendarLoading] = useState(false)
   const [calendarError, setCalendarError] = useState('')
@@ -143,7 +142,6 @@ function App() {
         setLastUpdated(null)
         setOpenCommitmentId(null)
         deepLinkAttempted.current = null
-        setCalendarView(false)
         setCalendarCommitments([])
         setCalendarError('')
       }
@@ -274,7 +272,7 @@ function App() {
   }, [userId])
 
   useEffect(() => {
-    if (!userId || activePage !== 'commitments' || !calendarView) return
+    if (!userId || !space?.id || activePage !== 'calendar') return
     let cancelled = false
     setCalendarLoading(true)
     setCalendarError('')
@@ -291,7 +289,7 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [activePage, calendarView, lastUpdated, userId])
+  }, [activePage, lastUpdated, space?.id, userId])
 
   useEffect(() => {
     const db = supabase
@@ -796,6 +794,7 @@ function App() {
     contacts: 'Contatos',
     commitments: 'Combinados',
     history: 'Histórico',
+    calendar: 'Calendário',
     profile: 'Meu perfil',
   }[activePage]
 
@@ -822,19 +821,6 @@ function App() {
                 onClick={() => setShowCommitmentForm((shown) => !shown)}
               >
                 {showCommitmentForm ? 'Fechar' : 'Novo combinado'}
-              </button>
-            )}
-            {activePage === 'commitments' && space && !openCommitmentId && (
-              <button
-                className="button button-quiet"
-                type="button"
-                aria-pressed={calendarView}
-                onClick={() => {
-                  setShowCommitmentForm(false)
-                  setCalendarView((shown) => !shown)
-                }}
-              >
-                {calendarView ? 'Ver combinados' : 'Calendário'}
               </button>
             )}
             <button className="button button-quiet refresh-button" type="button" onClick={() => void refresh()} disabled={loadingData}>
@@ -993,7 +979,7 @@ function App() {
             </section>
             )}
 
-            {activePage === 'commitments' && showCommitmentForm && !calendarView && contacts.length > 0 && (
+            {activePage === 'commitments' && showCommitmentForm && contacts.length > 0 && (
               <section className="panel form-panel">
                 <h2>Novo combinado</h2>
                 <form onSubmit={(event) => void createNewCommitment(event)}>
@@ -1041,7 +1027,7 @@ function App() {
               />
             ) : openCommitmentId ? (
               <section className="panel conversation-loading" role="status">Carregando combinado…</section>
-            ) : activePage === 'commitments' && calendarView ? (
+            ) : activePage === 'calendar' ? (
               <CommitmentCalendar
                 commitments={calendarCommitments}
                 loading={calendarLoading}
@@ -1256,6 +1242,7 @@ function App() {
         {([
           { page: 'commitments', label: 'Combinados', badge: needsResponse.length },
           { page: 'history', label: 'Histórico', badge: 0 },
+          { page: 'calendar', label: 'Calendário', badge: 0 },
           { page: 'contacts', label: 'Contatos', badge: incomingContactRequestCount },
           { page: 'profile', label: 'Perfil', badge: 0 },
         ] as const).map(({ page, label, badge }) => (
@@ -1266,6 +1253,7 @@ function App() {
             onClick={() => {
               setActivePage(page)
               setOpenCommitmentId(null)
+              if (page !== 'commitments') setShowCommitmentForm(false)
             }}
             aria-current={activePage === page ? 'page' : undefined}
           >
@@ -1394,11 +1382,12 @@ function Brand({ compact = false }: { compact?: boolean }) {
   )
 }
 
-function NavIcon({ page }: { page: 'contacts' | 'commitments' | 'history' | 'profile' }) {
+function NavIcon({ page }: { page: 'contacts' | 'commitments' | 'history' | 'calendar' | 'profile' }) {
   const paths = {
     contacts: <><circle cx="9" cy="8" r="3" /><path d="M3.5 19v-1.2a5.5 5.5 0 0 1 11 0V19z" /><path d="M16 5.5a3 3 0 0 1 0 5.8M17 14a5 5 0 0 1 3.5 4.8V19h-4" /></>,
     commitments: <><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.2-3.1A7.5 7.5 0 1 1 20 11.5Z" /><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01" /></>,
     history: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.5 2" /></>,
+    calendar: <><rect x="3.5" y="5" width="17" height="16" rx="2" /><path d="M8 3v4m8-4v4M3.5 10h17M8 14h.01M12 14h.01M16 14h.01M8 17.5h.01M12 17.5h.01" /></>,
     profile: <><circle cx="12" cy="8" r="3.5" /><path d="M4.5 20a7.5 7.5 0 0 1 15 0" /></>,
   }
 

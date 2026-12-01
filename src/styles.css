@@ -79,7 +79,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   left: calc(.75rem + env(safe-area-inset-left, 0px));
   display: grid;
   width: min(calc(100% - 1.5rem), 560px);
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   margin: 0 auto;
   padding: .4rem;
   border: 1px solid rgba(35, 51, 47, .12);
