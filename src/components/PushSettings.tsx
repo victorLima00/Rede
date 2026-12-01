@@ -16,7 +16,7 @@ function pushErrorMessage(error: unknown): string {
   return friendlyError(error)
 }
 
-function decodeVapidKey(value: string): Uint8Array {
+function decodeVapidKey(value: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - value.length % 4) % 4)
   const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/')
   const raw = window.atob(base64)

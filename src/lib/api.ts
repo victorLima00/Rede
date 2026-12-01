@@ -115,7 +115,8 @@ export async function loadDashboard(userId: string): Promise<{
   if (detailsResult.error) throw detailsResult.error
   if (presenceResult.error) throw presenceResult.error
   const descriptions = new Map((detailsResult.data ?? []).map((detail) => [detail.user_id, detail.description]))
-  const onlineUserIds = new Set((presenceResult.data ?? [])
+  const presenceRows: { user_id: string; is_online: boolean }[] = presenceResult.data ?? []
+  const onlineUserIds = new Set(presenceRows
     .filter((presence) => presence.is_online)
     .map((presence) => presence.user_id))
   const contacts: Contact[] = (relationships ?? [])

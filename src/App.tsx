@@ -8,7 +8,6 @@ import { ProfileSettings } from './components/ProfileSettings'
 import {
   acceptContactInvite,
   acceptInvite,
-  addCommitmentParticipants,
   createContactInvite,
   createCommitment,
   createSpace,
@@ -773,23 +772,6 @@ function App() {
   const incomingContactRequestCount = contactRequests.filter((request) => request.direction === 'incoming').length
   const latestMessageByCommitment = new Map(latestMessages.map((message) => [message.commitment_id, message]))
   const openCommitment = commitments.find((item) => item.id === openCommitmentId) ?? null
-  const conversationView = openCommitmentId && openCommitment ? (
-    <CommitmentConversation
-      key={openCommitment.id}
-      commitment={openCommitment}
-      currentUserId={session.user.id}
-      memberNames={memberNames}
-      contacts={contacts}
-      busy={actionBusy === openCommitment.id}
-      realtimeConnected={dashboardRealtimeConnected}
-      refreshKey={conversationRefreshKey}
-      onBack={() => setOpenCommitmentId(null)}
-      onAction={(action) => commitmentAction(openCommitment, action)}
-      onRefresh={refreshQuietly}
-    />
-  ) : openCommitmentId ? (
-    <section className="panel conversation-loading" role="status">Carregando combinado…</section>
-  ) : null
   const pageTitle = {
     contacts: 'Contatos',
     commitments: 'Combinados',
